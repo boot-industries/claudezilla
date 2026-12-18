@@ -1471,11 +1471,25 @@ async function click(params) {
 }
 
 /**
+ * Plain text to HTML for a rich-text editor: blank lines separate paragraphs,
+ * a single line break stays a line break.
+ */
+function plainTextToHtml(text) {
+  const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return text
+    .replace(/\r\n?/g, '\n')
+    .split(/\n{2,}/)
+    .map(block => `<p>${escape(block).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+}
+
+/**
  * Type text into an input element (with smart auto-wait)
  * @param {object} params - Parameters
  * @param {string} params.selector - CSS selector for input element
  * @param {string} params.text - Text to type
  * @param {boolean} params.clear - Whether to clear existing value first
+ * @param {string} params.html - Rich text for a contenteditable editor (optional)
  * @param {boolean} params.autoWait - Whether to auto-wait for element (default: true)
  * @param {number} params.waitTimeout - Max time to wait for element in ms (default: 5000)
  * @returns {Promise<object>} Result
@@ -1535,13 +1549,53 @@ async function type(params) {
     }));
     element.dispatchEvent(new Event('change', { bubbles: true }));
   } else if (isContentEditable) {
+    // Rich-text editors (ProseMirror/Tiptap, Lexical, Slate, Quill, CKEditor 5)
+    // keep their own document model. Writing textContent bypasses it: line
+    // breaks and formatting are lost, and the editor may revert the change.
+    // insertHTML edits the DOM at the selection the way the browser's own
+    // editing does; the editor reads that change through its DOM observer and
+    // parses it with its schema, so paragraphs, bold, links, lists survive.
+    // (A synthetic paste event would be cleaner, but Firefox ignores the
+    // clipboardData passed to the ClipboardEvent constructor.)
+    const html = params.html !== undefined ? params.html : plainTextToHtml(text);
+    const selection = window.getSelection();
     if (clear) {
-      element.textContent = '';
+      selection.selectAllChildren(element);
+    } else {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
     }
-    element.textContent += text;
-
-    // Dispatch input event
-    element.dispatchEvent(new Event('input', { bubbles: true }));
+    let inserted = false;
+    try {
+      if (params.html === undefined && text === '') {
+        // Nothing to insert. Emptying the DOM is the one write every editor
+        // accepts (insertHTML of nothing and execCommand('delete') are both
+        // ignored by ProseMirror); append is a no-op.
+        if (clear) {
+          element.textContent = '';
+          element.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        inserted = true;
+      } else {
+        inserted = document.execCommand('insertHTML', false, html);
+      }
+    } catch (e) {
+      inserted = false;
+    }
+    if (!inserted) {
+      if (params.html !== undefined) {
+        throw new Error('html could not be inserted into this element');
+      }
+      // Legacy behaviour
+      if (clear) {
+        element.textContent = '';
+      }
+      element.textContent += text;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   }
 
   return {
