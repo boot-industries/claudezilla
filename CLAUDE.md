@@ -1,6 +1,6 @@
 # Claudezilla — Claude Code Firefox Extension
 
-**Version:** 0.7.7
+**Version:** 0.7.8
 **Documentation PREFIX:** CLZ
 
 ## Overview

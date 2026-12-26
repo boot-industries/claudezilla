@@ -2,7 +2,7 @@
 
 **Browser automation for Claude Code that runs on Firefox** — for systems where Chrome is unavailable, unwelcome, or policy-prohibited.
 
-[![Version](https://img.shields.io/badge/version-0.7.7-blue.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.8-blue.svg)](./CHANGELOG.md)
 
 A Firefox-native MCP server for Claude Code and other MCP agent harnesses. Navigate, automate, screenshot, and extract data on any system that runs Firefox — no Chrome dependency, no Google infrastructure.
 
@@ -49,7 +49,9 @@ The installer automatically:
 
 No manual config required — restart Claude Code and you're ready.
 
-Other agent harnesses (macOS/Linux installers): pass `--target omp|pi|hermes|mercury|all` (default `claude`). `omp` writes `~/.omp/agent/mcp.json`; `pi`, `hermes` and `mercury` print the config to add. These configs set `CLAUDEZILLA_SCREENSHOT_FILES=1`, and the skill is linked into `~/.agents/skills` (`~/.mercury/skills` for Mercury, if it exists). The Windows installer configures Claude Code only.
+Other agent harnesses (macOS/Linux installers): pass `--target omp|pi|hermes|mercury|all` (default `claude`). `omp` registers the server in the default OMP profile (`~/.omp/agent/mcp.json`) **and every named profile** (`~/.omp/profiles/*/agent/mcp.json`) — OMP resolves MCP servers per profile, so each profile you use needs its own registration; pass `--profile <name>` to limit the install to one. `pi`, `hermes` and `mercury` print the config to add. These configs set `CLAUDEZILLA_SCREENSHOT_FILES=1`, and the skill is linked into `~/.agents/skills` (`~/.mercury/skills` for Mercury, if it exists). The Windows installer configures Claude Code only.
+
+Run `install/omp-doctor.sh` at any time to check OMP registration per profile and the native messaging manifest (macOS: `~/Library/Application Support/Mozilla/NativeMessagingHosts/claudezilla.json`; Linux: `~/.mozilla/native-messaging-hosts/claudezilla.json`). It changes nothing; `--strict` exits nonzero when something is missing.
 
 On Linux, when Firefox is found, the installer also sideloads the extension into a headless Firefox profile (`~/.mozilla/firefox/claudezilla-headless`) and writes `start-browser.sh` plus a `claudezilla-browser` systemd user unit (not enabled). Firefox ESR is recommended there: release Firefox may refuse the unsigned build.
 

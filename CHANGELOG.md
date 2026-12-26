@@ -1,7 +1,30 @@
 # CLZ002 Changelog
 
 **Project:** Claudezilla
-**Current Version:** 0.7.7
+**Current Version:** 0.7.8
+
+## v0.7.8 (unreleased)
+
+**Per-profile OMP registration, `omp-doctor`, and the v0.7.8 feature assessment.**
+
+### Features
+
+- **Per-profile OMP registration** — `install_omp()` (macOS and Linux) now registers the Claudezilla
+  MCP server in the default OMP profile (`~/.omp/agent/mcp.json`) *and* every named profile
+  (`~/.omp/profiles/*/agent/mcp.json`). OMP resolves MCP servers per profile, so named profiles
+  (boot, kelk, bones, coda, …) previously never saw Claudezilla. A new `--profile <name>` flag
+  limits registration to a single profile. Existing `mcpServers` entries are preserved and reruns
+  are idempotent.
+- **`install/omp-doctor.sh`** — standalone check-only command: lists each OMP profile as
+  registered or missing and validates the Firefox native messaging manifest at the correct
+  per-OS path (macOS `~/Library/Application Support/Mozilla/NativeMessagingHosts/claudezilla.json`,
+  Linux `~/.mozilla/native-messaging-hosts/claudezilla.json`). `--strict` exits nonzero when
+  anything is missing. Both installers end with the same check.
+
+### References
+
+- [[CLZ028 v0.7.8 Assessment]] — OMP/Tern compatibility findings, competitor lessons,
+  and v0.7.8 candidate features.
 
 ## v0.7.7 (2026-11-05)
 
