@@ -6,11 +6,17 @@
 set -e
 
 # Target harness: claude (default), omp, hermes, pi, mercury, all
+# --profile <name> limits OMP registration to one named profile.
 TARGET="claude"
+PROFILE=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --target|-t)
             TARGET="${2:-claude}"
+            shift 2
+            ;;
+        --profile|-P)
+            PROFILE="${2:-}"
             shift 2
             ;;
         *)
@@ -178,15 +184,11 @@ link_skill() {
     echo "  Skill: $DEST"
 }
 
-install_omp() {
-    echo "Configuring Oh My Pi (OMP)..."
-    local OMP_AGENT_DIR="$HOME/.omp/agent"
-    local MCP_FILE="$OMP_AGENT_DIR/mcp.json"
-    local LEGACY_MCP_FILE="$HOME/.omp/mcp.json"
-    mkdir -p "$OMP_AGENT_DIR"
-
-    # omp does not show MCP images inline, so screenshots are also written to disk.
-    local MCP_SERVER_CONFIG="{\"command\":\"node\",\"args\":[\"$PROJECT_DIR/mcp/server.js\"],\"timeout\":120000,\"env\":{\"CLAUDEZILLA_SCREENSHOT_FILES\":\"1\"}}"
+# Register claudezilla in one OMP mcp.json, preserving every other entry.
+# Rerun-safe: the entry is overwritten in place.
+register_omp_mcp() {
+    local MCP_FILE="$1"
+    mkdir -p "$(dirname "$MCP_FILE")"
     if command -v jq &> /dev/null; then
         if [ -f "$MCP_FILE" ]; then
             jq --argjson cfg "$MCP_SERVER_CONFIG" '.mcpServers.claudezilla = $cfg' \
@@ -194,13 +196,43 @@ install_omp() {
         else
             echo "{\"mcpServers\":{\"claudezilla\":$MCP_SERVER_CONFIG}}" | jq '.' > "$MCP_FILE"
         fi
-        echo "  OMP MCP config: $MCP_FILE"
-        if [ -f "$LEGACY_MCP_FILE" ] && jq -e '.mcpServers.claudezilla' "$LEGACY_MCP_FILE" &> /dev/null; then
-            echo "  [NOTE] ~/.omp/mcp.json is not omp's user MCP file; its claudezilla entry can be removed."
-        fi
+        echo "  registered: $MCP_FILE"
     else
         echo "  [WARN] jq not found — manually add claudezilla to $MCP_FILE under mcpServers:"
         echo "    \"claudezilla\": $MCP_SERVER_CONFIG"
+    fi
+}
+
+install_omp() {
+    echo "Configuring Oh My Pi (OMP)..."
+    # omp does not show MCP images inline, so screenshots are also written to disk.
+    MCP_SERVER_CONFIG="{\"command\":\"node\",\"args\":[\"$PROJECT_DIR/mcp/server.js\"],\"timeout\":120000,\"env\":{\"CLAUDEZILLA_SCREENSHOT_FILES\":\"1\"}}"
+
+    if [ -n "$PROFILE" ]; then
+        # --profile NAME: register only that named profile.
+        local PDIR="$HOME/.omp/profiles/$PROFILE"
+        if [ ! -d "$HOME/.omp/profiles" ]; then
+            echo "  [WARN] $HOME/.omp/profiles does not exist — skipping named profile"
+        elif [ ! -d "$PDIR" ]; then
+            echo "  [WARN] profile '$PROFILE' not found under ~/.omp/profiles — skipping"
+            echo "         (run 'omp --profile $PROFILE' once to create it, then rerun)"
+        else
+            register_omp_mcp "$PDIR/agent/mcp.json"
+        fi
+    else
+        # Default profile plus every existing named profile. OMP reads each
+        # profile's agent/mcp.json independently; ~/.omp/agent/mcp.json only
+        # ever covers the default profile.
+        register_omp_mcp "$HOME/.omp/agent/mcp.json"
+        local d
+        for d in "$HOME/.omp/profiles"/*/agent; do
+            [ -d "$d" ] && register_omp_mcp "$d/mcp.json"
+        done
+    fi
+
+    local LEGACY_MCP_FILE="$HOME/.omp/mcp.json"
+    if [ -f "$LEGACY_MCP_FILE" ] && command -v jq &> /dev/null && jq -e '.mcpServers.claudezilla' "$LEGACY_MCP_FILE" &> /dev/null; then
+        echo "  [NOTE] ~/.omp/mcp.json is not omp's user MCP file; its claudezilla entry can be removed."
     fi
 
     link_skill "$HOME/.agents/skills"
@@ -299,3 +331,14 @@ esac
 
 echo ""
 echo "Claudezilla installation complete for target: $TARGET."
+
+# ---------------------------------------------------------------------------
+# Installation check (same checks run standalone by install/omp-doctor.sh)
+# ---------------------------------------------------------------------------
+
+echo ""
+if [ -n "$PROFILE" ]; then
+    "$SCRIPT_DIR/omp-doctor.sh" --profile "$PROFILE" || true
+else
+    "$SCRIPT_DIR/omp-doctor.sh" || true
+fi
