@@ -5,7 +5,83 @@
 
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { sendMessage } from '../host/protocol.js';
+import { PassThrough } from 'node:stream';
+import { readMessage, sendMessage, MAX_INBOUND_BYTES } from '../host/protocol.js';
+
+function frame(payload) {
+  const body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, 'utf-8');
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(body.length, 0);
+  return Buffer.concat([header, body]);
+}
+
+describe('readMessage', () => {
+  it('reads a valid frame', async () => {
+    const input = new PassThrough();
+    input.end(frame('{"id":"1","note":"日本"}'));
+    assert.deepEqual(await readMessage(input), { id: '1', note: '日本' });
+  });
+
+  it('returns an empty object for a zero-length frame', async () => {
+    const input = new PassThrough();
+    input.write(Buffer.alloc(4));
+    assert.deepEqual(await readMessage(input), {});
+  });
+
+  it('returns null on a clean EOF', async () => {
+    const input = new PassThrough();
+    input.end();
+    assert.equal(await readMessage(input), null);
+  });
+
+  it('joins a header and payload that arrive in pieces', async () => {
+    const input = new PassThrough();
+    const bytes = frame('{"id":"split"}');
+    const pending = readMessage(input);
+    for (const [from, to] of [[0, 2], [2, 7], [7, bytes.length]]) {
+      input.write(bytes.subarray(from, to));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.deepEqual(await pending, { id: 'split' });
+  });
+
+  it('skips malformed JSON and reads the next frame', async () => {
+    const input = new PassThrough();
+    input.write(frame('{"id":"bad-1", nope'));
+    input.write(frame('{"id":"next"}'));
+    await assert.rejects(readMessage(input), {
+      code: 'INVALID_JSON',
+      recoverable: true,
+      requestId: 'bad-1',
+    });
+    assert.deepEqual(await readMessage(input), { id: 'next' });
+  });
+
+  it('drains an oversized frame and reads the next one', async () => {
+    const input = new PassThrough();
+    const body = Buffer.alloc(MAX_INBOUND_BYTES + 1, 'x');
+    body.write('{"id":"abc-123","success":true,"result":"');
+    input.write(frame(body));
+    input.write(frame('{"id":"next"}'));
+    await assert.rejects(readMessage(input), {
+      code: 'MESSAGE_TOO_LARGE',
+      recoverable: true,
+      requestId: 'abc-123',
+      messageLength: MAX_INBOUND_BYTES + 1,
+    });
+    assert.deepEqual(await readMessage(input), { id: 'next' });
+  });
+
+  it('treats EOF inside a payload as fatal', async () => {
+    const input = new PassThrough();
+    input.end(frame('{"id":"cut"}').subarray(0, 8));
+    await assert.rejects(readMessage(input), (error) => {
+      assert.match(error.message, /Unexpected EOF/);
+      assert.equal(error.recoverable, undefined);
+      return true;
+    });
+  });
+});
 
 describe('sendMessage', () => {
   let originalWrite;

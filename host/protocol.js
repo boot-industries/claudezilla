@@ -7,16 +7,39 @@
  *
  * Max message sizes:
  * - Host → Extension: 1 MB
- * - Extension → Host: 4 GB
+ * - Extension → Host: 10 MB accepted by this host (the protocol allows 4 GB)
  */
 
+// Cap matches the MCP server's MAX_BUFFER_SIZE. No Claudezilla command needs
+// more, and it keeps a buggy or hostile extension build from forcing the host
+// to allocate huge buffers.
+export const MAX_INBOUND_BYTES = 10 * 1024 * 1024;
+
+const PREFIX_BYTES = 512;
+const DISCARD_SLICE_BYTES = 65536;
+
 /**
- * Read a message from stdin
+ * Find the request ID in the first bytes of a frame that cannot be parsed.
+ * @param {Buffer} buffer - Start of the payload
+ * @returns {string|null}
+ */
+function findRequestId(buffer) {
+  const match = /"id":"([^"\\]{1,64})"/.exec(buffer.toString('utf-8', 0, PREFIX_BYTES));
+  return match ? match[1] : null;
+}
+
+/**
+ * Read one message.
+ *
+ * Errors with `recoverable: true` mean the bad frame was fully consumed, so the
+ * caller can keep reading. Any other error leaves the stream unusable.
+ *
+ * @param {import('stream').Readable} input - Stream to read from
  * @returns {Promise<object|null>} Parsed JSON message, or null on EOF
  */
-export async function readMessage() {
+export async function readMessage(input = process.stdin) {
   // Read 4-byte length header
-  const headerBuffer = await readBytes(4);
+  const headerBuffer = await readBytes(input, 4);
   if (!headerBuffer) {
     return null; // EOF
   }
@@ -28,24 +51,49 @@ export async function readMessage() {
     return {};
   }
 
-  // Cap matches the MCP server's MAX_BUFFER_SIZE (10 MB). The native-messaging
-  // spec allows up to 4 GB ext→host, but no Claudezilla command produces or
-  // accepts payloads anywhere near that. Lowering the cap prevents a buggy or
-  // hostile extension build from forcing the host to pre-allocate huge buffers.
-  const MAX_INBOUND_BYTES = 10 * 1024 * 1024;
   if (messageLength > MAX_INBOUND_BYTES) {
-    throw new Error(`Message too large: ${messageLength} bytes (max ${MAX_INBOUND_BYTES})`);
+    // Drain the payload before throwing: otherwise the next header would be
+    // read from the middle of it.
+    const prefix = await readBytes(input, PREFIX_BYTES);
+    if (!prefix) {
+      throw new Error('Unexpected EOF while reading message');
+    }
+    let remaining = messageLength - PREFIX_BYTES;
+    while (remaining > 0) {
+      const slice = await readBytes(input, Math.min(remaining, DISCARD_SLICE_BYTES));
+      if (!slice) {
+        throw new Error('Unexpected EOF while reading message');
+      }
+      remaining -= slice.length;
+    }
+    throw Object.assign(
+      new Error(`Message too large: ${messageLength} bytes (max ${MAX_INBOUND_BYTES})`),
+      {
+        recoverable: true,
+        code: 'MESSAGE_TOO_LARGE',
+        messageLength,
+        requestId: findRequestId(prefix),
+      }
+    );
   }
 
   // Read message payload
-  const messageBuffer = await readBytes(messageLength);
+  const messageBuffer = await readBytes(input, messageLength);
   if (!messageBuffer) {
     throw new Error('Unexpected EOF while reading message');
   }
 
   // Parse JSON
   const messageText = messageBuffer.toString('utf-8');
-  return JSON.parse(messageText);
+  try {
+    return JSON.parse(messageText);
+  } catch (error) {
+    throw Object.assign(new Error(`Invalid JSON from extension: ${error.message}`), {
+      recoverable: true,
+      code: 'INVALID_JSON',
+      requestId: findRequestId(messageBuffer),
+    });
+  }
 }
 
 /**
@@ -70,18 +118,19 @@ export function sendMessage(message) {
 }
 
 /**
- * Read exact number of bytes from stdin
+ * Read exact number of bytes from a stream
+ * @param {import('stream').Readable} input - Stream to read from
  * @param {number} count - Number of bytes to read
  * @returns {Promise<Buffer|null>} Buffer with bytes, or null on EOF
  */
-function readBytes(count) {
+function readBytes(input, count) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let bytesRead = 0;
 
     const onReadable = () => {
       while (bytesRead < count) {
-        const chunk = process.stdin.read(count - bytesRead);
+        const chunk = input.read(count - bytesRead);
         if (chunk === null) {
           // Not enough data yet, wait for more
           return;
@@ -109,14 +158,14 @@ function readBytes(count) {
     };
 
     const cleanup = () => {
-      process.stdin.removeListener('readable', onReadable);
-      process.stdin.removeListener('end', onEnd);
-      process.stdin.removeListener('error', onError);
+      input.removeListener('readable', onReadable);
+      input.removeListener('end', onEnd);
+      input.removeListener('error', onError);
     };
 
-    process.stdin.on('readable', onReadable);
-    process.stdin.on('end', onEnd);
-    process.stdin.on('error', onError);
+    input.on('readable', onReadable);
+    input.on('end', onEnd);
+    input.on('error', onError);
 
     // Try reading immediately in case data is already available
     onReadable();
