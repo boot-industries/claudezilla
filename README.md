@@ -135,7 +135,7 @@ systemd runs `ExecStop` with the unit's environment. `quitBrowser` replies `{qui
 
 Claudezilla is free and open source. You can support its development with a one-time donation or monthly sponsorship:
 
-- Click the **☕ Buy Me a Coffee** button on the welcome page (opened each time you open the popup while private-window access is off)
+- Click the **☕ Buy Me a Coffee** button on the welcome page (opened the first time you open the popup while private-window access is off)
 - Or use the **☕ Support this project** link in the extension popup
 - Donations are processed securely through Stripe
 

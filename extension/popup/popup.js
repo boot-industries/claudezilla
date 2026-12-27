@@ -227,6 +227,7 @@ async function checkFirstRun() {
     // Show welcome page if not seen AND permission not enabled
     if (!stored.welcomePageSeen && !hasPermission) {
       browser.tabs.create({ url: browser.runtime.getURL('welcome.html') });
+      await browser.storage.local.set({ welcomePageSeen: true });
     }
   } catch (e) {
     console.log('[claudezilla] Could not check first run:', e);
