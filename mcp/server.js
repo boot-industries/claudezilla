@@ -23,6 +23,7 @@ import { resolve as resolvePath, extname, dirname, basename, join, sep } from 'p
 import { getSocketPath, getAuthTokenPath } from '../host/ipc.js';
 import { requestOverSocket } from './socket-request.js';
 import { createAgentReaper, resolveAgentTimeout } from './agent-reaper.js';
+import { domainAllowed } from './domain-allowlist.js';
 import { createAutostart, probeHostSocket, withAutostartDetail } from './autostart.js';
 
 // Single source of truth for the MCP server version. Reading from
@@ -158,15 +159,7 @@ function checkDomainAllowed(agentId, url) {
     }
   }
 
-  const allowed = config.allowedDomains.some(pattern => {
-    if (pattern.startsWith('*.')) {
-      const base = pattern.slice(2).replace(/\./g, '\\.');
-      return new RegExp(`^[^.]+\\.${base}$`).test(hostname) || hostname === pattern.slice(2);
-    }
-    return hostname === pattern;
-  });
-  
-  if (!allowed) {
+  if (!domainAllowed(hostname, config.allowedDomains)) {
     return `DOMAIN_BLOCKED: Navigation to "${hostname}" not allowed. Allowed: [${config.allowedDomains.map(d => `"${d}"`).join(', ')}]`;
   }
   return null;
@@ -1368,7 +1361,7 @@ const TOOLS = [
         allowedDomains: {
           type: 'array',
           items: { type: 'string' },
-          description: 'List of allowed domains for navigation. Supports wildcards: "*.example.com". When set, firefox_navigate and firefox_create_window will block requests to unlisted domains. Pass empty array to clear restriction.',
+          description: 'List of allowed domains for navigation. Supports wildcards: "*.example.com" (example.com and any subdomain depth). When set, firefox_navigate and firefox_create_window will block requests to unlisted domains. Pass empty array to clear restriction.',
         },
         handleConsent: {
           type: 'boolean',
