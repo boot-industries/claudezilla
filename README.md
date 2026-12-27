@@ -229,7 +229,7 @@ The extension uses Firefox's [Native Messaging](https://developer.mozilla.org/en
 
 ## Contributing
 
-[Issues](https://github.com/boot-industries/claudezilla/issues) and PRs welcome. See [CLAUDE.md](./CLAUDE.md) for development notes.
+[Issues](https://github.com/boot-industries/claudezilla/issues) and PRs welcome. See [AGENTS.md](./AGENTS.md) for development notes.
 
 ## License
 
