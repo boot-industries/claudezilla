@@ -256,12 +256,154 @@
     <!-- Releases -->
     <div class="releases">
 
-      <!-- v0.7.7 -->
+      <!-- v0.7.8 -->
       <div class="release latest">
+        <div class="release-header">
+          <span class="release-version">v0.7.8</span>
+          <span class="release-date">2026-12-27</span>
+          <span class="release-badge">Latest</span>
+        </div>
+        <p class="release-tagline">Rich-text typing (PR #55), host and tab-pool hardening, per-profile OMP registration</p>
+
+        <div class="change-section">
+          <h3>Community Contributions</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>Rich Text in <code>firefox_type</code> (PR #55)</strong>
+                <span class="detail">Thanks @lzamouth. Typing into a <code>contenteditable</code> editor keeps paragraphs and line breaks, and the new <code>html</code> parameter keeps bold, links, lists, quotes and headings. <code>html</code> is rebuilt from an element allow-list before it is inserted (see SECURITY.md §13).</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="change-section">
+          <h3>Features</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>Per-profile OMP registration</strong>
+                <span class="detail">The macOS and Linux installers register the MCP server in the default OMP profile and every named profile; <code>--profile &lt;name&gt;</code> limits the install to one. Existing <code>mcpServers</code> entries are preserved.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong><code>install/omp-doctor.sh</code></strong>
+                <span class="detail">Check-only command: lists each OMP profile as registered or missing and validates the Firefox native messaging manifest. <code>--strict</code> exits nonzero when anything is missing.</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="change-section">
+          <h3>Fixes &amp; Security</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The host skips an oversized (over 10 MB) or malformed reply from the extension and fails only the request it answered, instead of exiting for every agent.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">Tabs left untracked by a background restart are unowned, so any agent can close them; they used to hold their pool slots for good. The pool-full error lists them as <code>unownedTabIds</code>.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text"><code>firefox_attach_tab</code> is no longer pre-approved: Claude Code asks before an agent drives one of your own tabs.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text"><code>firefox_type</code> drops scripts, event handlers and unsafe links from <code>html</code>.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text">The focus-loop stop hook no longer passes the host's auth token on a command line.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text"><code>firefox_list_all_tabs</code> redacts sensitive query values in URLs.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text">The extension accepts internal messages only from a per-sender list; unused actions are removed.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The welcome page opens once, not on every popup open.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text"><code>firefox_get_console</code> captures uncaught errors and unhandled rejections only, as documented; the extension no longer wraps <code>console</code>.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text">Ownership errors shorten agent IDs.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text"><code>firefox_detach_tab</code> is owner-checked, and a client without an agent ID can no longer close a window shared by two or more agents.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">A call made while the host is still starting waits up to 1 s for its auth token.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text"><code>firefox_diagnose</code> and <code>firefox_activate</code> give up on an unresponsive extension after 5 s per check instead of 150 s.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text"><code>*.example.com</code> in <code>allowedDomains</code> matches every subdomain depth, not only the first.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text">The installers run <code>npm ci</code> against a committed <code>mcp/package-lock.json</code>. Transitive dependencies with advisories (<code>cross-spawn</code>, <code>zod</code>, <code>hono</code>) are updated.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">Tool descriptions state that <code>firefox_press_key</code> events are synthetic (Enter does not submit a form) and that <code>firefox_evaluate</code> runs in the extension's isolated context.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The popup shows the version from the extension manifest.</div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="change-section">
+          <h3>Breaking Changes</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text"><code>firefox_attach_tab</code> prompts for approval in Claude Code. The installers remove the allow-list entry that earlier releases wrote; add <code>mcp__claudezilla__firefox_attach_tab</code> back by hand to skip the prompt.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text"><code>firefox_get_console</code> has no <code>level</code> parameter: every entry is an error.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text"><code>firefox_detach_tab</code> fails for a tab that another agent attached.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text"><code>firefox_type</code> <code>html</code> is reduced to the allow-list: p, br, b/strong, i/em, u, s/strike/del, a, ul, ol, li, blockquote, h1-h6, pre, code.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text">The installers use <code>npm ci</code>, which replaces <code>mcp/node_modules</code>.</div>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- v0.7.7 -->
+      <div class="release">
         <div class="release-header">
           <span class="release-version">v0.7.7</span>
           <span class="release-date">2026-11-05</span>
-          <span class="release-badge">Latest</span>
         </div>
         <p class="release-tagline">Vetted community PRs #40–#49, element refs and <code>firefox_find</code>, vision-sized screenshots, full tool catalog by default (PR #50; fixes #47)</p>
 

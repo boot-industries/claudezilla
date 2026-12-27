@@ -3,9 +3,15 @@
 **Project:** Claudezilla
 **Current Version:** 0.7.8
 
-## v0.7.8 (unreleased)
+## v0.7.8 (2026-12-27)
 
-**Per-profile OMP registration, `omp-doctor`, and the v0.7.8 feature assessment.**
+**Rich-text typing (PR #55), host and tab-pool hardening, per-profile OMP registration.**
+
+### Community Contributions
+
+- **Rich Text in `firefox_type` (PR #55, @lzamouth)** — typing into a `contenteditable` editor keeps
+  paragraphs and line breaks, and the new `html` parameter keeps bold, links, lists, quotes and
+  headings. `html` is rebuilt from an element allow-list before it is inserted (see SECURITY.md §13).
 
 ### Features
 
@@ -21,10 +27,44 @@
   Linux `~/.mozilla/native-messaging-hosts/claudezilla.json`). `--strict` exits nonzero when
   anything is missing. Both installers end with the same check.
 
-### References
+### Fixes & Security
 
-- [[CLZ028 v0.7.8 Assessment]] — OMP/Tern compatibility findings, competitor lessons,
-  and v0.7.8 candidate features.
+- The host skips an oversized (over 10 MB) or malformed reply from the extension and fails only the
+  request it answered, instead of exiting for every agent.
+- Tabs left untracked by a background restart are unowned, so any agent can close them; they used to
+  hold their pool slots for good. The pool-full error lists them as `unownedTabIds`.
+- `firefox_attach_tab` is no longer pre-approved: Claude Code asks before an agent drives one of your
+  own tabs.
+- `firefox_type` drops scripts, event handlers and unsafe links from `html`.
+- The focus-loop stop hook no longer passes the host's auth token on a command line.
+- `firefox_list_all_tabs` redacts sensitive query values in URLs.
+- The extension accepts internal messages only from a per-sender list; unused actions are removed.
+- The welcome page opens once, not on every popup open.
+- `firefox_get_console` captures uncaught errors and unhandled rejections only, as documented; the
+  extension no longer wraps `console`.
+- Ownership errors shorten agent IDs.
+- `firefox_detach_tab` is owner-checked, and a client without an agent ID can no longer close a
+  window shared by two or more agents.
+- A call made while the host is still starting waits up to 1 s for its auth token.
+- `firefox_diagnose` and `firefox_activate` give up on an unresponsive extension after 5 s per check
+  instead of 150 s.
+- `*.example.com` in `allowedDomains` matches every subdomain depth, not only the first.
+- The installers run `npm ci` against a committed `mcp/package-lock.json`. Transitive dependencies
+  with advisories (`cross-spawn`, `zod`, `hono`) are updated.
+- Tool descriptions state that `firefox_press_key` events are synthetic (Enter does not submit a
+  form) and that `firefox_evaluate` runs in the extension's isolated context.
+- The popup shows the version from the extension manifest.
+
+### Breaking Changes
+
+- `firefox_attach_tab` prompts for approval in Claude Code. The installers remove the allow-list entry
+  that earlier releases wrote; add `mcp__claudezilla__firefox_attach_tab` back by hand to skip the
+  prompt.
+- `firefox_get_console` has no `level` parameter: every entry is an error.
+- `firefox_detach_tab` fails for a tab that another agent attached.
+- `firefox_type` `html` is reduced to the allow-list: p, br, b/strong, i/em, u, s/strike/del, a, ul,
+  ol, li, blockquote, h1-h6, pre, code.
+- The installers use `npm ci`, which replaces `mcp/node_modules`.
 
 ## v0.7.7 (2026-11-05)
 

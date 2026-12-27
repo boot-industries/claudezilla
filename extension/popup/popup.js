@@ -286,6 +286,7 @@ async function stopLoop() {
 
 // Initialize
 async function init() {
+  document.querySelector('.version').textContent = 'v' + browser.runtime.getManifest().version;
   // IMPORTANT: Attach support link handler FIRST, before any async operations
   // that might fail and prevent this from running
   const supportLink = document.getElementById('supportLink');
