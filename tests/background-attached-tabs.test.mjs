@@ -463,6 +463,29 @@ describe('attached user tabs', () => {
   });
 });
 
+describe('messages from extension pages', () => {
+  const fromPage = { tab: { id: 42 } };
+  const fromPopup = {};
+  const send = (harness, message, sender) => harness.browser.runtime.onMessage.emit(message, sender)[0];
+
+  it('refuses everything but openPopup from a content script', async () => {
+    const harness = createHarness({ allowTabCreate: true });
+    const navigate = await send(harness, { action: 'navigate', params: { url: 'https://evil.test' } }, fromPage);
+    assert.equal(navigate.success, false);
+    assert.match(navigate.error, /not allowed/);
+    assert.equal(harness.calls.tabsCreated, 0);
+    assert.match((await send(harness, { action: 'stopLoop' }, fromPage)).error, /not allowed/);
+
+    assert.equal((await send(harness, { action: 'openPopup' }, fromPage)).success, true);
+  });
+
+  it('refuses openPopup from the popup', async () => {
+    const reply = await send(createHarness(), { action: 'openPopup' }, fromPopup);
+    assert.equal(reply.success, false);
+    assert.match(reply.error, /not allowed/);
+  });
+});
+
 describe('untracked tabs after a background restart', () => {
   const liveTab = (id) => ({
     id, windowId: 7, url: 'https://example.test/', title: '', active: false, pinned: false, incognito: false,

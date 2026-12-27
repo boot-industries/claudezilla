@@ -695,19 +695,6 @@ function scheduleReconnect() {
 }
 
 /**
- * Get connection status for popup/diagnostics
- */
-function getConnectionStatus() {
-  return {
-    connected: !!port,
-    reconnectAttempt,
-    maxReconnectAttempts: RECONNECT_CONFIG.maxAttempts,
-    lastDisconnectReason,
-    reconnectScheduled: !!reconnectTimer,
-  };
-}
-
-/**
  * Default timeout for operations (150s)
  */
 const DEFAULT_TIMEOUT_MS = 150000;
@@ -2212,14 +2199,23 @@ async function handleCliCommand(message) {
   }
 }
 
+// SECURITY: a content script runs next to untrusted page content, so it may
+// only ask for the popup. The popup itself has no sender.tab.
+const CONTENT_SCRIPT_ACTIONS = new Set(['openPopup']);
+const POPUP_ACTIONS = new Set(['ping', 'version', 'getLoopState', 'stopLoop']);
+
 /**
  * Handle messages from content scripts or popup
  * Firefox requires returning a Promise for async responses
  */
 browser.runtime.onMessage.addListener((message, sender) => {
-  const { action, params } = message;
+  const { action } = message;
 
   console.log('[claudezilla] Message from', sender.tab ? `tab ${sender.tab.id}` : 'popup', ':', message);
+
+  if (!(sender.tab ? CONTENT_SCRIPT_ACTIONS : POPUP_ACTIONS).has(action)) {
+    return Promise.resolve({ success: false, error: `Action not allowed: ${action}` });
+  }
 
   // Return a Promise for Firefox
   return (async () => {
@@ -2235,10 +2231,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
           result = await sendToHost('version');
           break;
 
-        case 'getConnectionStatus':
-          result = getConnectionStatus();
-          break;
-
         // Loop/concentration commands - forward to native host
         case 'getLoopState':
           result = await sendToHost('getLoopState');
@@ -2246,10 +2238,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
 
         case 'stopLoop':
           result = await sendToHost('stopLoop');
-          break;
-
-        case 'startLoop':
-          result = await sendToHost('startLoop', params);
           break;
 
         case 'openPopup':
@@ -2264,49 +2252,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
             result = { opened: false, reason: 'openPopup not supported in this context' };
           }
           break;
-
-        case 'navigate': {
-          const { url } = params;
-          const tab = await browser.tabs.create({ url });
-          result = { tabId: tab.id, url };
-          break;
-        }
-
-        case 'getActiveTab': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          result = tab ? { tabId: tab.id, url: tab.url, title: tab.title } : null;
-          break;
-        }
-
-        case 'getContent': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          if (!tab) throw new Error('No active tab');
-          result = await executeInTab(tab.id, 'getContent', params);
-          break;
-        }
-
-        case 'click': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          if (!tab) throw new Error('No active tab');
-          result = await executeInTab(tab.id, 'click', params);
-          break;
-        }
-
-        case 'type': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          if (!tab) throw new Error('No active tab');
-          result = await executeInTab(tab.id, 'type', params);
-          break;
-        }
-
-        case 'screenshot': {
-          const dataUrl = await browser.tabs.captureVisibleTab(null, { format: 'png' });
-          result = { dataUrl };
-          break;
-        }
-
-        default:
-          throw new Error(`Unknown action: ${action}`);
       }
 
       return { success: true, result };
