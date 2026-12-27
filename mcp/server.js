@@ -904,7 +904,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_detach_tab',
-    description: 'Release an attached user tab without closing, moving, navigating, or otherwise changing it.',
+    description: 'Release an attached user tab without closing, moving, navigating, or otherwise changing it. Only the agent that attached the tab can release it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1833,6 +1833,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const OWNERSHIP_COMMANDS = [
       'firefox_create_window',
       'firefox_attach_tab',
+      'firefox_detach_tab',
       'firefox_close_tab',
       'firefox_close_window',
       'firefox_navigate',

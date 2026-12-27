@@ -208,8 +208,12 @@ async function attachExistingTab(tabId, ownerId) {
   return tab;
 }
 
-async function detachExistingTab(tabId) {
+async function detachExistingTab(tabId, agentId) {
   const normalizedTabId = Number(tabId);
+  const owner = attachedTabs.get(normalizedTabId)?.ownerId ?? 'unknown';
+  if (owner !== 'unknown' && agentId && owner !== agentId) {
+    throw new Error(`OWNERSHIP: Attached tab ${normalizedTabId} was attached by ${shortAgentId(owner)}. You (${shortAgentId(agentId)}) cannot detach it; attach it yourself to take it over.`);
+  }
   const detached = attachedTabs.delete(normalizedTabId);
   await persistAttachedTabs();
   return detached;
@@ -1026,9 +1030,9 @@ async function handleCliCommand(message) {
       }
 
       case 'detachTab': {
-        const { tabId } = params;
+        const { tabId, agentId } = params;
         if (tabId === undefined || tabId === null) throw new Error('tabId is required');
-        result = { detached: await detachExistingTab(tabId), tabId: Number(tabId) };
+        result = { detached: await detachExistingTab(tabId, agentId), tabId: Number(tabId) };
         break;
       }
 
@@ -1639,12 +1643,11 @@ async function handleCliCommand(message) {
           throw new Error('No Claudezilla window to close');
         }
 
-        // SECURITY: Check if agent owns all tabs or if there are no other owners
+        // SECURITY: Refuse while two or more agents have tabs open. This also
+        // holds for a socket client that sends no agent ID.
         const tabOwners = new Set(claudezillaWindow.tabs.map(t => t.ownerId).filter(o => o !== 'unknown'));
-        const hasMultipleOwners = tabOwners.size > 1;
-        const isOnlyOwner = tabOwners.size === 0 || (tabOwners.size === 1 && tabOwners.has(agentId));
 
-        if (hasMultipleOwners && !isOnlyOwner && agentId) {
+        if (tabOwners.size > 1) {
           const otherOwners = [...tabOwners].filter(o => o !== agentId);
           throw new Error(`OWNERSHIP: Cannot close window - other agents have tabs open: ${otherOwners.map(shortAgentId).join(', ')}. Use firefox_close_tab to close your own tabs.`);
         }

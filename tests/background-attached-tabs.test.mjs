@@ -391,6 +391,44 @@ describe('attached user tabs', () => {
     assert.equal(afterCloseList.result.tabs[0].attached, false);
   });
 
+  it('lets only the attaching agent detach, and shortens the agent IDs it reports', async () => {
+    const harness = createHarness();
+    const owner = `agent_${'a'.repeat(32)}_1`;
+    const other = `agent_${'b'.repeat(32)}_2`;
+    assert.equal((await harness.command('attachTab', { tabId: 42, agentId: owner })).success, true);
+
+    const refused = await harness.command('detachTab', { tabId: 42, agentId: other });
+    assert.equal(refused.success, false);
+    assert.match(refused.error, /OWNERSHIP/);
+    assert.ok(!refused.error.includes(owner), 'the error discloses the full owner ID');
+
+    const detached = await harness.command('detachTab', { tabId: 42, agentId: owner });
+    assert.equal(detached.result.detached, true);
+  });
+
+  it('refuses to close a window shared by two agents, even without an agent ID', async () => {
+    const tab = (id) => ({
+      id, windowId: 7, url: 'https://example.test/', title: '', active: false, pinned: false, incognito: false,
+    });
+    const harness = createHarness({
+      storage: {
+        claudezillaWindowState: {
+          windowId: 7,
+          tabs: [{ tabId: 42, ownerId: 'agent-a' }, { tabId: 43, ownerId: 'agent-b' }],
+          createdAt: 1,
+          groupId: null,
+          isPrivate: false,
+          adopted: true,
+        },
+      },
+      tabs: [tab(42), tab(43)],
+    });
+    const response = await harness.command('closeWindow', {});
+    assert.equal(response.success, false);
+    assert.match(response.error, /OWNERSHIP/);
+    assert.equal((await harness.browser.tabs.query({})).length, 2);
+  });
+
   it('does not reclassify a managed-pool tab as a shared attachment', async () => {
     const harness = createHarness({
       storage: {
