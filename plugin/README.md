@@ -84,6 +84,7 @@ Loop State: { active, iteration, prompt, ... }
 
 ## Version
 
+- **0.3.1** — Claudezilla 0.7.8: the stop hook no longer passes the host token on a command line
 - **0.3.0** — Claudezilla 0.7.7: stop hook authenticates with the host token and honours `CLAUDEZILLA_IPC_DIR`; `claudezilla-browser` Agent Skill
 - **0.2.0** — Claudezilla 0.6.5: session-scoped loops via `CLAUDE_CODE_SESSION_ID`, hardened stop hook (bounded `nc -w` timeouts, JSON validation), marketplace metadata
 - **0.1.0** — Initial release with Claudezilla 0.4.7

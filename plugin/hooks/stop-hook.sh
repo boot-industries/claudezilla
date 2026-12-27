@@ -54,7 +54,13 @@ else
 fi
 
 # The host reads one JSON request per line, so the request must be compact (jq -c).
-GET_REQ=$(jq -nc --argjson p "$PARAMS" --arg t "$TOKEN" '{command: "getLoopState", params: $p, authToken: $t}')
+# The token goes through the environment: argv is visible to every local user
+# through ps.
+build_request() {
+  CZ_TOKEN="$TOKEN" jq -nc --arg c "$1" --argjson p "$PARAMS" \
+    '{command: $c, params: $p, authToken: env.CZ_TOKEN}'
+}
+GET_REQ=$(build_request getLoopState)
 
 # Query loop state from Claudezilla host. -w bounds the connection wait so
 # the hook can never block Claude Code's exit path beyond NC_TIMEOUT seconds.
@@ -91,7 +97,7 @@ fi
 # Check max iterations (0 = unlimited)
 if [[ "$MAX" -gt 0 ]] && [[ "$ITERATION" -ge "$MAX" ]]; then
   # Max iterations reached - stop loop and allow exit
-  STOP_REQ=$(jq -nc --argjson p "$PARAMS" --arg t "$TOKEN" '{command: "stopLoop", params: $p, authToken: $t}')
+  STOP_REQ=$(build_request stopLoop)
   printf '%s\n' "$STOP_REQ" | nc -U -w "$NC_TIMEOUT" "$SOCKET_PATH" >/dev/null 2>&1 || true
   exit 0
 fi
@@ -100,7 +106,7 @@ fi
 # Will read Claude's last output and search for <promise>TEXT</promise>.
 
 # Increment iteration counter
-INC_REQ=$(jq -nc --argjson p "$PARAMS" --arg t "$TOKEN" '{command: "incrementLoopIteration", params: $p, authToken: $t}')
+INC_REQ=$(build_request incrementLoopIteration)
 printf '%s\n' "$INC_REQ" | nc -U -w "$NC_TIMEOUT" "$SOCKET_PATH" >/dev/null 2>&1 || true
 
 # Calculate next iteration number
