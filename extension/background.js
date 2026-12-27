@@ -1009,7 +1009,7 @@ async function handleCliCommand(message) {
           tabs: allTabs.map((tab) => ({
             tabId: tab.id,
             windowId: tab.windowId,
-            url: tab.url,
+            url: redactSensitiveUrl(tab.url),
             title: tab.title,
             active: tab.active,
             pinned: tab.pinned,

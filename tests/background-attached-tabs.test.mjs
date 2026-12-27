@@ -311,6 +311,18 @@ describe('attached user tabs', () => {
     assert.equal(harness.calls.windowsCreated, 0);
   });
 
+  it('redacts sensitive query values when listing all tabs', async () => {
+    const harness = createHarness({
+      tabs: [{
+        id: 42, windowId: 7, url: 'https://example.test/reset?token=abc123&page=2', title: '', active: true, pinned: false, incognito: false,
+      }],
+    });
+    const listed = await harness.command('listAllTabs');
+    const { url } = listed.result.tabs[0];
+    assert.doesNotMatch(url, /abc123/);
+    assert.match(url, /page=2/);
+  });
+
   it('shares the attached tab across agents for every tab-targeting command', async () => {
     const harness = createHarness();
     assert.equal((await harness.command('attachTab', { tabId: 42, agentId: 'agent-a' })).success, true);

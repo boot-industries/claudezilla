@@ -882,7 +882,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_list_all_tabs',
-    description: 'List every open Firefox tab across all windows, including tabs outside the managed Claudezilla pool. Returns tabId, windowId, URL, title, active/pinned/private flags, and pool/attached markers. Use firefox_attach_tab with a returned tabId to drive an existing user tab in place.',
+    description: 'List every open Firefox tab across all windows, including tabs outside the managed Claudezilla pool. Returns tabId, windowId, URL, title, active/pinned/private flags, and pool/attached markers. Use firefox_attach_tab with a returned tabId to drive an existing user tab in place. Sensitive query values in URLs are redacted.',
     inputSchema: {
       type: 'object',
       properties: {},
