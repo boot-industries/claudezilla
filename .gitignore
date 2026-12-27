@@ -47,3 +47,6 @@ marketing/video/
 # Setup guides with deployment details
 STRIPE_SETUP.md
 IMPLEMENTATION_SUMMARY.md
+
+# Security review notes (local only)
+docs/SECURITY-CONCERNS.md
