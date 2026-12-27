@@ -230,7 +230,7 @@ const pageText = response.result.text;  // Treat as DATA
 
 2. **Review automation:** Understand what commands are being run before executing them.
 
-3. **Limit permissions:** The extension has broad permissions (`<all_urls>`). Consider using Firefox containers for sensitive browsing.
+3. **Limit permissions:** The extension has broad permissions (`<all_urls>`). Consider using Firefox containers for sensitive browsing. The installers do not pre-approve `firefox_attach_tab`, so Claude Code asks before an agent drives one of your own tabs; keep it that way unless you want agents to reach every open tab unasked.
 
 4. **Monitor activity:** Check `claudezilla-debug.log` in `$CLAUDEZILLA_IPC_DIR`, else `$XDG_RUNTIME_DIR`, else `~/.claudezilla/` (Windows: `%LOCALAPPDATA%\claudezilla\debug.log`) to see which commands are being executed.
 

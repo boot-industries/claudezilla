@@ -44,7 +44,7 @@ The installer automatically:
 - Installs the native messaging host
 - Runs `npm install` for MCP dependencies
 - Registers the MCP server with Claude Code (`claude mcp add --scope user`)
-- Allows the Claudezilla tools in `~/.claude/settings.json` (`firefox_evaluate` is excluded by default — see below; macOS/Linux need `jq` for this step)
+- Allows the Claudezilla tools in `~/.claude/settings.json` (`firefox_evaluate` and `firefox_attach_tab` are excluded by default — see below; macOS/Linux need `jq` for this step)
 - Links the `claudezilla-browser` Agent Skill into `~/.claude/skills` (macOS/Linux)
 
 No manual config required — restart Claude Code and you're ready.
@@ -55,7 +55,7 @@ Run `install/omp-doctor.sh` at any time to check OMP registration per profile an
 
 On Linux, when Firefox is found, the installer also sideloads the extension into a headless Firefox profile (`~/.mozilla/firefox/claudezilla-headless`) and writes `start-browser.sh` plus a `claudezilla-browser` systemd user unit (not enabled). Firefox ESR is recommended there: release Firefox may refuse the unsigned build.
 
-`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle.
+`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle. `firefox_attach_tab` is not in the allow-list either, so Claude Code asks before an agent drives one of your own tabs.
 
 ## Environment Variables
 
@@ -165,7 +165,7 @@ All 35 tools are listed by default.
 - `firefox_screenshot` — Capture the viewport or a `region`, sized for vision models (`maxEdge`, default 1568 px); supports annotated mode. Set `CLAUDEZILLA_SCREENSHOT_FILES=1` for harnesses that cannot show inline images: each screenshot without an explicit `savePath` is also saved under the temp directory and its `savedPath` is returned.
 - `firefox_get_tabs` / `firefox_close_tab` — Manage tabs
 - `firefox_list_all_tabs` — List all open tabs, including ones not yet under Claudezilla's control
-- `firefox_attach_tab` / `firefox_detach_tab` — Attach to (or release) a tab the user already has open, driving it in place instead of opening a new one
+- `firefox_attach_tab` / `firefox_detach_tab` — Attach to (or release) a tab the user already has open, driving it in place instead of opening a new one (attaching is not pre-approved: Claude Code asks first)
 - `firefox_close_window` — Close the Claudezilla window (refused only when tabs of two or more different agents are open; an adopted user window keeps the window and closes only Claudezilla's tabs)
 - `firefox_resize_window` / `firefox_set_viewport` — Resize a window, or apply a device viewport preset
 

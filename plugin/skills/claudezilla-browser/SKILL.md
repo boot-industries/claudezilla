@@ -69,7 +69,7 @@ Claudezilla drives the user's real Firefox: open tabs, navigate, read pages, cli
 
 - Tabs you create are yours. Never close or navigate other agents' tabs.
 - The pool holds 12 tabs shared by all agents. Close tabs you no longer need. When the pool is full, opening a tab closes your own oldest tab; if you own none, the call fails with `Tab pool full (12/12). You have no tabs to evict.` Then ask with `firefox_request_tab_space` rather than forcing anything.
-- Attach to the user's own tabs only when asked: `firefox_list_all_tabs`, then `firefox_attach_tab`; detach with `firefox_detach_tab` when done.
+- Attach to the user's own tabs only when asked: `firefox_list_all_tabs`, then `firefox_attach_tab` (not pre-approved: Claude Code asks the user first); detach with `firefox_detach_tab` when done.
 - `firefox_evaluate` stays disabled unless the user enables it in the add-on popup. Do not ask the user to enable it unless no other tool can do the job.
 
 ## Harness notes

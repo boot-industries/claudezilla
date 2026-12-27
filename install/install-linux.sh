@@ -114,13 +114,14 @@ install_claude() {
 
     # Permission allow-list. The old blanket "mcp__claudezilla__*" entry also
     # allowed firefox_evaluate without a prompt, so it is removed and replaced
-    # by the explicit tool list (install/claude-permissions.json).
+    # by the explicit tool list (install/claude-permissions.json). Releases up to
+    # 0.7.7 also pre-approved firefox_attach_tab; that entry is removed too.
     if command -v jq &> /dev/null; then
         local ALLOWED_TOOLS
         ALLOWED_TOOLS="$(jq -c '.allow' "$PERMISSIONS_FILE")"
         if [ -f "$SETTINGS_FILE" ]; then
             jq --argjson tools "$ALLOWED_TOOLS" \
-                '.permissions.allow = (((.permissions.allow // []) | map(select(. != "mcp__claudezilla__*"))) + $tools | unique)' \
+                '.permissions.allow = (((.permissions.allow // []) | map(select(. != "mcp__claudezilla__*" and . != "mcp__claudezilla__firefox_attach_tab"))) + $tools | unique)' \
                 "$SETTINGS_FILE" > "$SETTINGS_FILE.tmp" && mv "$SETTINGS_FILE.tmp" "$SETTINGS_FILE" \
                 || echo "  [WARN] could not update $SETTINGS_FILE"
         else
@@ -134,6 +135,7 @@ install_claude() {
     echo "  Note: firefox_evaluate is not allowed by default. Enable it in the Claudezilla"
     echo "        popup (Settings -> Allow JavaScript evaluation) and add"
     echo "        \"mcp__claudezilla__firefox_evaluate\" to permissions.allow in $SETTINGS_FILE."
+    echo "        firefox_attach_tab is not allowed by default either: Claude Code asks before an agent drives one of your own tabs."
 
     # Register the MCP server via the Claude Code CLI (user scope -> ~/.claude.json).
     # ~/.claude/mcp.json is not read by Claude Code (see issue #24).
@@ -469,7 +471,7 @@ echo "To start the browser:"
 echo "  Manually:  $PROJECT_DIR/start-browser.sh"
 echo "  Service:   systemctl --user enable --now claudezilla-browser"
 echo ""
-echo "All Claudezilla tools except firefox_evaluate will run without permission prompts."
+echo "All Claudezilla tools except firefox_evaluate and firefox_attach_tab will run without permission prompts."
 
 # ---------------------------------------------------------------------------
 # Installation check (same checks run standalone by install/omp-doctor.sh)

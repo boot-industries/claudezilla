@@ -164,7 +164,8 @@ if (-not (Test-Path $ClaudeDir)) {
 # Update settings.json to allow the Claudezilla tools without prompts.
 # The old blanket "mcp__claudezilla__*" entry also allowed firefox_evaluate
 # without a prompt, so it is removed and replaced by the explicit tool list
-# (install/claude-permissions.json).
+# (install/claude-permissions.json). Releases up to 0.7.7 also pre-approved
+# firefox_attach_tab; that entry is removed too.
 try {
     $AllowedTools = @((Get-Content $PermissionsFile -Raw | ConvertFrom-Json).allow)
     if (Test-Path $SettingsFile) {
@@ -175,7 +176,7 @@ try {
         if (-not $settings.permissions.allow) {
             $settings.permissions | Add-Member -NotePropertyName "allow" -NotePropertyValue @() -Force
         }
-        $existing = @($settings.permissions.allow | Where-Object { $_ -ne "mcp__claudezilla__*" })
+        $existing = @($settings.permissions.allow | Where-Object { $_ -ne "mcp__claudezilla__*" -and $_ -ne "mcp__claudezilla__firefox_attach_tab" })
         $settings.permissions.allow = @(($existing + $AllowedTools) | Select-Object -Unique)
         Write-Utf8NoBom -Path $SettingsFile -Content ($settings | ConvertTo-Json -Depth 10)
     } else {
@@ -193,6 +194,7 @@ try {
 Write-Host "Note: firefox_evaluate is not allowed by default. Enable it in the Claudezilla"
 Write-Host "      popup (Settings -> Allow JavaScript evaluation) and add"
 Write-Host "      `"mcp__claudezilla__firefox_evaluate`" to permissions.allow in $SettingsFile."
+Write-Host "      firefox_attach_tab is not allowed by default either: Claude Code asks before an agent drives one of your own tabs."
 
 # Register the MCP server via the Claude Code CLI (user scope -> ~/.claude.json).
 # ~/.claude/mcp.json is not read by Claude Code (see issue #24).
@@ -246,5 +248,5 @@ Write-Host ""
 Write-Host "2. Click the Claudezilla icon in Firefox toolbar to test connection"
 Write-Host ""
 Write-Host "Claudezilla is now configured for autonomous operation."
-Write-Host "All Claudezilla tools except firefox_evaluate will run without permission prompts." -ForegroundColor Green
+Write-Host "All Claudezilla tools except firefox_evaluate and firefox_attach_tab will run without permission prompts." -ForegroundColor Green
 Write-Host ""

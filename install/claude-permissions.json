@@ -1,8 +1,7 @@
 {
-  "_comment": "Claude Code permission allow-list for the Claudezilla MCP server. Keep these tool names in sync with the tool definitions in mcp/server.js. firefox_evaluate is deliberately absent: it executes JavaScript in the page, so it stays behind the extension's own opt-in (popup -> Settings -> Allow JavaScript evaluation). Add \"mcp__claudezilla__firefox_evaluate\" by hand once that toggle is on.",
+  "_comment": "Claude Code permission allow-list for the Claudezilla MCP server. Keep these tool names in sync with the tool definitions in mcp/server.js. firefox_evaluate is deliberately absent: it executes JavaScript in the page, so it stays behind the extension's own opt-in (popup -> Settings -> Allow JavaScript evaluation). Add \"mcp__claudezilla__firefox_evaluate\" by hand once that toggle is on. firefox_attach_tab is absent too, so Claude Code asks before an agent takes over one of the user's own tabs.",
   "allow": [
     "mcp__claudezilla__firefox_activate",
-    "mcp__claudezilla__firefox_attach_tab",
     "mcp__claudezilla__firefox_click",
     "mcp__claudezilla__firefox_close_tab",
     "mcp__claudezilla__firefox_close_window",
