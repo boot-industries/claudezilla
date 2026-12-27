@@ -741,7 +741,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_type',
-    description: 'Type text into an input field. Works on background tabs.',
+    description: 'Type text into an input field or a rich-text editor (contenteditable: blank lines become paragraphs; pass html to keep formatting). Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -764,6 +764,10 @@ const TOOLS = [
         clear: {
           type: 'boolean',
           description: 'Whether to clear existing text first (default: true)',
+        },
+        html: {
+          type: 'string',
+          description: 'Rich-text editors only (contenteditable): HTML to insert instead of text, keeping bold, italic, links, lists, quotes, headings. Without it, blank lines in text become paragraphs.',
         },
       },
       required: ['text'],
