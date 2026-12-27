@@ -791,7 +791,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_press_key',
-    description: 'Send a keyboard event. Use for Enter, Tab, Escape, arrow keys, or shortcuts (Ctrl+A, etc.). More reliable than clicking for form submission and navigation. Works on background tabs.',
+    description: 'Dispatch keydown/keypress/keyup on an element or the focused element. The events are synthetic: page key handlers run, but browser default actions do not (Enter does not submit a form, Tab does not move focus, characters are not typed). Click the submit button to submit; use firefox_type to enter text. Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1092,7 +1092,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_evaluate',
-    description: 'Execute JavaScript in the page context and return the result. Useful for extracting data, checking state, or debugging. Works on background tabs.',
+    description: 'Evaluate a JavaScript expression in the extension\'s isolated content-script context (DOM access, not the page\'s own JS globals) and return the result. Disabled until enabled in the popup. Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1102,7 +1102,7 @@ const TOOLS = [
         },
         expression: {
           type: 'string',
-          description: 'JavaScript expression to evaluate (e.g., "document.title", "window.localStorage.getItem(\'key\')")',
+          description: 'JavaScript expression to evaluate (e.g., "document.title", "document.querySelectorAll(\'a\').length")',
         },
       },
       required: ['expression'],
@@ -1365,7 +1365,7 @@ const TOOLS = [
         },
         handleConsent: {
           type: 'boolean',
-          description: 'Enable automatic consent handling after navigation (fire-and-forget, 800ms delay)',
+          description: 'Enable automatic consent handling after navigation (fire-and-forget, 600 ms delay)',
         },
       },
     },
