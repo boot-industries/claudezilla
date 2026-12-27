@@ -14,10 +14,10 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 | navigate | Navigate an owned pool tab or an attached tab to URL; never creates a window |
 | getActiveTab | Selected tab of the current window |
 | closeTab | Close tab by ID |
-| closeWindow | Close the Claudezilla window (refused only when tabs of two or more different agents are open; an adopted user window keeps the window and closes only the tracked tabs) |
+| closeWindow | Close the Claudezilla window (refused, with or without an agent ID, only when tabs of two or more different agents are open; an adopted user window keeps the window and closes only the tracked tabs) |
 | getTabs | List tabs with ownership |
-| listAllTabs | List every open tab across windows |
-| attachTab / detachTab | Drive (or release) a user tab in place |
+| listAllTabs | List every open tab across windows (sensitive query values in URLs redacted) |
+| attachTab / detachTab | Drive (or release) a user tab in place. Detach is owner-checked; attach is not in the installers' default allow-list |
 | getWindows | List windows as `{windowId, private, focused, tabCount}` |
 | resizeWindow | Resize/reposition a window |
 | setViewport | Apply a device viewport preset |
@@ -32,8 +32,8 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 |---------|-------------|
 | getContent | Visible page text (`ref`/selector scope, 20K chars per call, `offset` paging, HTML opt-in) |
 | click | Click element by `ref` or selector |
-| type | Type text by `ref` or selector (React/Angular compatible) |
-| pressKey | Send keyboard events |
+| type | Type text by `ref` or selector (React/Angular compatible); rich text in `contenteditable` editors, with an optional `html` rebuilt from an element allow-list |
+| pressKey | Dispatch synthetic keyboard events: page handlers run, browser default actions do not (Enter does not submit a form) |
 | scroll | Scroll to element/position (instant by default) |
 | waitFor | Wait for element, text or URL pattern |
 | screenshot | Vision-sized capture (`maxEdge` 1568, `region` zoom) with dynamic readiness detection |
@@ -42,10 +42,10 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 | Command | Description |
 |---------|-------------|
 | getPageState | Structured JSON (headings, links, buttons, inputs, images, landmarks; headings, links, buttons and inputs carry `ref`) |
-| getAccessibilitySnapshot | Compact text tree with `[ref_N]` handles (200 node default, `filter: interactive`, `format: json`) |
+| getAccessibilitySnapshot | Compact text tree with `[ref_<page>_<n>]` handles, e.g. `ref_a1b2_12` (200 node default, `filter: interactive`, `format: json`) |
 | find | Elements by visible text or accessible name, with refs and landmark context |
 | getElementInfo | Element attributes, styles |
-| evaluate | Run JS in page context |
+| evaluate | Run a JS expression in the content script's isolated world (DOM access, not the page's own globals); off until enabled in the popup |
 
 ### DevTools
 | Command | Description |
@@ -69,10 +69,10 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 
 ## Multi-Agent Safety
 
-- **Tab ownership:** Pool tabs record their creator; close and navigate are owner-checked; content commands are checked only when a `tabId` is passed (the MCP server injects the agent's current tab once it has one; before that the window's active tab is used unchecked). Attached tabs are owner-checked only on close, and another agent can re-attach an attached tab. Owner `unknown` bypasses the check.
+- **Tab ownership:** Pool tabs record their creator; close and navigate are owner-checked; content commands are checked only when a `tabId` is passed (the MCP server injects the agent's current tab once it has one; before that the window's active tab is used unchecked). Attached tabs are owner-checked on close and detach; another agent takes one over by attaching it itself. Owner `unknown` bypasses the check, and untracked tabs found after a background restart get it, so any agent can close them.
 - **Tab pool:** 12 tabs shared; agents can only evict their own tabs
 - **Mercy system:** `firefox_request_tab_space` / `firefox_grant_tab_space` with 30-second slot reservations
 - **Screenshot mutex:** Serialized via promise chain; if another agent has held it >2.5s the caller gets `Screenshot mutex held by another agent` (internal code `MUTEX_BUSY`)
-- **Agent IDs:** `agent_<128-bit-hex>_<pid>` (truncated to 12 chars in logs)
+- **Agent IDs:** `agent_<128-bit-hex>_<pid>` (cut to 12 characters in logs and ownership errors; `getTabs` returns the full `ownerId`)
 - **Session cleanup:** bounded `goodbye` (2 s, never autostarts the browser) on SIGINT/SIGTERM/SIGHUP, stdin end and beforeExit; each MCP server closes its own agent's pool tabs after 10 min without a tool call (`CLAUDEZILLA_AGENT_TIMEOUT_MS`, `0` disables)
 

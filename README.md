@@ -160,8 +160,8 @@ All 35 tools are listed by default.
 - `firefox_navigate` — Navigate an existing tab (default: your current tab) to a URL
 - `firefox_get_content` — Read visible page text or one element's text (20K chars per call, `offset` paging)
 - `firefox_click` — Click an element by `ref` (from a snapshot or `firefox_find`) or CSS selector
-- `firefox_type` — Type into an input field by `ref` or selector
-- `firefox_press_key` — Keyboard events (Enter, Tab, shortcuts)
+- `firefox_type` — Type into an input field or rich-text editor by `ref` or selector
+- `firefox_press_key` — Synthetic keyboard events: page key handlers run, browser default actions do not (Enter does not submit a form)
 - `firefox_screenshot` — Capture the viewport or a `region`, sized for vision models (`maxEdge`, default 1568 px); supports annotated mode. Set `CLAUDEZILLA_SCREENSHOT_FILES=1` for harnesses that cannot show inline images: each screenshot without an explicit `savePath` is also saved under the temp directory and its `savedPath` is returned.
 - `firefox_get_tabs` / `firefox_close_tab` — Manage tabs
 - `firefox_list_all_tabs` — List all open tabs, including ones not yet under Claudezilla's control
@@ -211,7 +211,7 @@ Claudezilla is designed with security in mind:
 
 - **Command whitelist** — Only predefined actions allowed; `firefox_evaluate` runs arbitrary page JavaScript once you enable it in the popup
 - **Local only** — Communication via Unix socket, or a named pipe on Windows (no network exposure)
-- **Tab ownership** — Pool tabs record the agent that created them; close and navigate are owner-checked, and content commands are checked when a `tabId` is passed (the MCP server passes the agent's current tab automatically once it has one). Attached user tabs are not owner-checked except for close.
+- **Tab ownership** — Pool tabs record the agent that created them; close and navigate are owner-checked, and content commands are checked when a `tabId` is passed (the MCP server passes the agent's current tab automatically once it has one). Attached user tabs are owner-checked only for close and detach.
 - **URL validation** — Blocks dangerous schemes (`javascript:`, `data:`)
 - **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The installers run `npm ci` in `mcp/` against the committed `package-lock.json`; pnpm with its lockfile is used for development and CI.
 

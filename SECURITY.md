@@ -75,6 +75,8 @@ const ALLOWED_COMMANDS = new Set([
 
 **Why:** Only predefined actions can be performed over the socket. The exception is `firefox_evaluate` (`evaluate`), which runs arbitrary JavaScript in the page once the user enables it in the popup (§12).
 
+Messages inside the extension are whitelisted per sender as well: a content script may only ask for the popup (`openPopup`), and the popup may only send `ping`, `version`, `getLoopState` and `stopLoop`.
+
 ### 2. Structured Data Model
 
 All extension responses are structured JSON with explicit fields:
@@ -109,6 +111,7 @@ The Unix socket is secured with multiple layers:
 - **Restrictive permissions:** Socket is chmod'ed to 0600 (user-only access) right after `listen()`
 - **Auth token:** The host writes a random token file (0600) at startup; every socket request must carry it, and it is compared with `crypto.timingSafeEqual()`
 - **Buffer limits:** 10MB max message size prevents memory exhaustion
+- **Bad frames:** An oversized or malformed message from the extension is skipped and fails only the request it answered; the host keeps serving the other agents
 - **Clean shutdown:** Socket and token file are removed on exit
 
 **Why:** Prevents local privilege escalation on multi-user systems.
@@ -133,8 +136,9 @@ All URL inputs are validated before navigation:
 When multiple Claude agents share the browser window:
 
 - **Tab ownership:** Each tab tracks its creator agent (128-bit entropy agent ID)
-- **Close restrictions:** Agents can only close their own pool tabs; an attached tab can be closed only by the agent that attached it, but another agent can re-attach it first (attaching has no existing-owner guard)
-- **Window close:** Refused only when tabs of two or more different agents are open (tabs with owner `unknown` are ignored); in an adopted user window only the tracked tabs are closed
+- **Close restrictions:** Agents can only close their own pool tabs; an attached tab can be closed only by the agent that attached it, and only that agent can detach it. Another agent can take it over by attaching it itself, which Claude Code asks about by default (`firefox_attach_tab` is not pre-approved)
+- **Window close:** Refused only when tabs of two or more different agents are open (tabs with owner `unknown` are ignored), also for a client that sends no agent ID; in an adopted user window only the tracked tabs are closed
+- **Unowned tabs:** Untracked tabs found in the Claudezilla window after a background restart have no owner (`unknown`), so any agent can use and close them
 - **Request IDs:** UUID-based to prevent collision attacks
 
 **Why:** Prevents cross-agent interference in multi-agent environments.
@@ -144,7 +148,7 @@ When multiple Claude agents share the browser window:
 Monitoring, logging and screenshot files handle sensitive data as follows:
 
 - **No request bodies:** POST data is never captured (passwords, tokens)
-- **URL redaction:** Query parameters matching sensitive patterns are masked
+- **URL redaction:** Query parameters matching sensitive patterns are masked in captured network requests and in `firefox_list_all_tabs`
 - **Debug log permissions:** 0600 (user-only read/write), capped at 10MB (rotated to `.1`)
 - **Command logging:** The host log and the extension's `CLI command:` line record command names, not parameters (the host logs the first 50 characters of a focus-loop prompt). Known gap: the extension console (about:debugging inspector) still prints every raw host message, parameters (typed text, passwords) included.
 - **Screenshot files:** `savePath` must be inside the temp or working directory and end in `.jpg`/`.jpeg` (JPEG) or `.png` (PNG); files are written 0600 without following symlinks (macOS/Linux), and only that file is written. Without `savePath`, `CLAUDEZILLA_SCREENSHOT_FILES=1` writes to a 0700 `claudezilla-screenshots` directory under the temp directory and keeps the newest 50.
@@ -157,7 +161,7 @@ Commands that interact with tab content check ownership when they know the targe
 
 - **Commands:** navigate, getContent, click, type, scroll, waitFor, evaluate, getElementInfo, getPageState, getAccessibilitySnapshot, find, pressKey, getConsoleLogs, getNetworkRequests, screenshot, handleConsent
 - **Enforcement:** When a `tabId` is passed, the agent ID must match the pool tab's owner or the tab must be unowned (`unknown` bypasses the check). The MCP server passes the agent's current tab automatically once it has one; a call without `tabId` before that uses the window's active tab without a check, except `navigate` and `handleConsent`, which check it. Tabs attached with `firefox_attach_tab` are driven in place without this check.
-- **Error response:** `OWNERSHIP: Cannot <operation> tab X (owned by agent_Y, you are agent_Z)`
+- **Error response:** `OWNERSHIP: Cannot <operation> tab X (owned by agent_Y, you are agent_Z)`, with agent IDs cut to 12 characters
 
 **Why:** Prevents cross-agent data exfiltration and unauthorized DOM manipulation.
 
@@ -167,7 +171,7 @@ Error capture is disabled by default:
 
 - **Default state:** No capture active
 - **Activation:** First `getConsoleLogs` call (`firefox_get_console`) enables capture for that tab
-- **What is captured:** Uncaught errors and unhandled promise rejections only. The page's own `console.log`/`warn`/`error` calls are not captured.
+- **What is captured:** Uncaught errors and unhandled promise rejections only. The page's own `console.log`/`warn`/`error` calls are not captured, and no `console` wrapper is installed.
 - **Scope:** Per-page; reloads reset capture state
 
 **Why:** Prevents inadvertent capture of sensitive data logged by page scripts (API keys, tokens, debug info).
@@ -249,6 +253,21 @@ const pageText = response.result.text;  // Treat as DATA
 If you discover a security vulnerability, please report it to: security@boot.industries
 
 ## Changelog
+
+- **0.7.8:** Host and tab-pool hardening (December 2026)
+  - `firefox_type` rebuilds its `html` parameter from an element allow-list (§13)
+  - `firefox_attach_tab` is no longer pre-approved; the installers remove the old allow-list entry
+  - Extension messages are whitelisted per sender; unused actions, one of them an unvalidated tab open, are removed (§1)
+  - `firefox_list_all_tabs` redacts sensitive query values in URLs
+  - `firefox_detach_tab` is owner-checked, and window close is refused under the same rule for clients without an agent ID
+  - Ownership errors no longer disclose full agent IDs
+  - Focus-loop stop hook no longer passes the auth token on a command line
+  - The host skips an oversized or malformed message instead of exiting
+  - Untracked tabs after a background restart are unowned and can be closed by any agent
+  - Page `console` methods are no longer wrapped; only uncaught errors and rejections are captured
+  - The MCP server waits up to 1 s for the token of a host that is already listening
+  - `*.example.com` in `allowedDomains` matches every subdomain depth
+  - Installers run `npm ci` against a committed lockfile; transitive dependencies with advisories updated
 
 - **0.7.7:** Vetted community PRs and hardening (November 2026)
   - Screenshot `savePath` confined to temp/working directories, matching extension, 0600, no symlink following
