@@ -98,10 +98,15 @@ function restoreWindowState() {
       // dedicated (non-adopted) Claudezilla window may absorb untracked tabs as
       // orphans — in an ADOPTED user window every untracked tab is the USER'S.
       const liveIds = new Set(win.tabs.map(t => t.id));
-      const tabs = (saved.tabs || []).filter(t => liveIds.has(t.tabId));
+      // Orphans get owner 'unknown', which any agent may operate and close.
+      // Releases up to 0.7.7 stored 'orphan:pre-restart', which no agent could
+      // match, so those tabs held their pool slots for good: migrate them.
+      const tabs = (saved.tabs || [])
+        .filter(t => liveIds.has(t.tabId))
+        .map(t => (t.ownerId === 'orphan:pre-restart' ? { ...t, ownerId: 'unknown' } : t));
       if (!saved.adopted) {
         for (const t of win.tabs) {
-          if (!tabs.some(x => x.tabId === t.id)) tabs.push({ tabId: t.id, ownerId: 'orphan:pre-restart' });
+          if (!tabs.some(x => x.tabId === t.id)) tabs.push({ tabId: t.id, ownerId: 'unknown' });
         }
       }
       claudezillaWindow = {
@@ -1132,13 +1137,20 @@ async function handleCliCommand(message) {
                   .filter(([_, r]) => now <= r.expiresAt)
                   .map(([id, r]) => `${id.slice(0, 12)}... (${Math.round((r.expiresAt - now) / 1000)}s left)`);
 
+                const unownedTabIds = claudezillaWindow.tabs
+                  .filter(t => t.ownerId === 'unknown')
+                  .map(t => t.tabId);
+
                 throw {
                   code: 'POOL_FULL',
                   message: `Tab pool full (${MAX_TABS}/${MAX_TABS}). You have no tabs to evict.`,
                   tabPool: `${claudezillaWindow.tabs.length}/${MAX_TABS}`,
                   ownerBreakdown: breakdown,
                   activeReservations: activeReservations.length > 0 ? activeReservations : undefined,
-                  hint: 'Use firefox_request_tab_space to queue a slot request. Agents with >4 tabs will be notified.'
+                  unownedTabIds: unownedTabIds.length > 0 ? unownedTabIds : undefined,
+                  hint: unownedTabIds.length > 0
+                    ? 'Unowned tabs can be closed by any agent: call firefox_close_tab with one of unownedTabIds. Otherwise use firefox_request_tab_space to queue a slot request.'
+                    : 'Use firefox_request_tab_space to queue a slot request. Agents with >4 tabs will be notified.'
                 };
               }
             }

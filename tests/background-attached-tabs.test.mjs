@@ -451,6 +451,55 @@ describe('attached user tabs', () => {
   });
 });
 
+describe('untracked tabs after a background restart', () => {
+  const liveTab = (id) => ({
+    id, windowId: 7, url: 'https://example.test/', title: '', active: false, pinned: false, incognito: false,
+  });
+  const dedicatedWindow = (tabs) => ({
+    claudezillaWindowState: {
+      windowId: 7, tabs, createdAt: 1, groupId: null, isPrivate: false, adopted: false,
+    },
+  });
+
+  it('are unowned, so any agent can close them', async () => {
+    const harness = createHarness({
+      storage: dedicatedWindow([{ tabId: 42, ownerId: 'agent-a' }]),
+      tabs: [liveTab(42), liveTab(43)],
+    });
+    const listed = await harness.command('getTabs');
+    assert.equal(listed.success, true, listed.error);
+    const owners = Object.fromEntries(listed.result.tabs.map((tab) => [tab.tabId, tab.ownerId]));
+    assert.deepEqual(owners, { 42: 'agent-a', 43: 'unknown' });
+
+    const closed = await harness.command('closeTab', { tabId: 43, agentId: 'agent-b' });
+    assert.equal(closed.success, true, closed.error);
+    const refused = await harness.command('closeTab', { tabId: 42, agentId: 'agent-b' });
+    assert.match(refused.error, /OWNERSHIP/);
+  });
+
+  it('recovers tabs an older release saved with an owner nobody matches', async () => {
+    const harness = createHarness({
+      storage: dedicatedWindow([{ tabId: 42, ownerId: 'orphan:pre-restart' }]),
+      tabs: [liveTab(42)],
+    });
+    const closed = await harness.command('closeTab', { tabId: 42, agentId: 'agent-b' });
+    assert.equal(closed.success, true, closed.error);
+  });
+
+  it('are named in the error when the pool is full', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => 40 + i);
+    const harness = createHarness({
+      storage: dedicatedWindow(ids.slice(0, 11).map((tabId) => ({ tabId, ownerId: 'agent-a' }))),
+      tabs: ids.map(liveTab),
+    });
+    const full = await harness.command('createWindow', { url: 'https://example.test/', agentId: 'agent-b' });
+    assert.equal(full.success, false);
+    assert.equal(full.details.code, 'POOL_FULL');
+    assert.deepEqual([...full.details.unownedTabIds], [51]);
+    assert.match(full.details.hint, /unownedTabIds/);
+  });
+});
+
 describe('adopted window tab selection', () => {
   it('does not switch the user\'s selected tab when adding an agent tab to an adopted window', async () => {
     const harness = createHarness({
