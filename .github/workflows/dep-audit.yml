@@ -9,9 +9,9 @@ name: Dependency Audit
 on:
   pull_request:
     paths:
-      - 'package.json'
-      - 'package-lock.json'
-      - 'pnpm-lock.yaml'
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/pnpm-lock.yaml'
       - 'requirements.txt'
       - 'pyproject.toml'
       - 'poetry.lock'
@@ -93,9 +93,14 @@ jobs:
 
             (
               cd "$PROJECT"
-              # Install without running scripts to populate node_modules
-              npm ci --ignore-scripts --no-audit 2>/dev/null || \
+              # Install without running scripts to populate node_modules. A
+              # tracked npm lockfile that npm ci rejects is out of step with
+              # package.json and would break the installers: fail the job.
+              if [ -f package-lock.json ]; then
+                npm ci --ignore-scripts --no-audit
+              else
                 npm install --ignore-scripts --no-audit 2>/dev/null || true
+              fi
 
               npm audit --omit=dev --json > /tmp/npm-audit-prod.json 2>&1 || true
               npm audit --json > /tmp/npm-audit-all.json 2>&1 || true

@@ -42,7 +42,7 @@ cd claudezilla
 
 The installer automatically:
 - Installs the native messaging host
-- Runs `npm install` for MCP dependencies
+- Runs `npm ci` in `mcp/` to install the MCP dependencies from the committed lockfile
 - Registers the MCP server with Claude Code (`claude mcp add --scope user`)
 - Allows the Claudezilla tools in `~/.claude/settings.json` (`firefox_evaluate` and `firefox_attach_tab` are excluded by default — see below; macOS/Linux need `jq` for this step)
 - Links the `claudezilla-browser` Agent Skill into `~/.claude/skills` (macOS/Linux)
@@ -213,7 +213,7 @@ Claudezilla is designed with security in mind:
 - **Local only** — Communication via Unix socket, or a named pipe on Windows (no network exposure)
 - **Tab ownership** — Pool tabs record the agent that created them; close and navigate are owner-checked, and content commands are checked when a `tabId` is passed (the MCP server passes the agent's current tab automatically once it has one). Attached user tabs are not owner-checked except for close.
 - **URL validation** — Blocks dangerous schemes (`javascript:`, `data:`)
-- **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The installers run `npm install` in `mcp/` (npm ignores `pnpm-lock.yaml`); pnpm with its lockfile is used for development and CI.
+- **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The installers run `npm ci` in `mcp/` against the committed `package-lock.json`; pnpm with its lockfile is used for development and CI.
 
 Works in both regular and private Firefox windows. `firefox_navigate` drives pool tabs it created (owner-checked) or tabs attached with `firefox_attach_tab` (not owner-checked).
 

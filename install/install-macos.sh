@@ -69,7 +69,7 @@ MCP_DIR="$PROJECT_DIR/mcp"
 if [ -f "$MCP_DIR/package.json" ]; then
     command -v npm >/dev/null 2>&1 || { echo "Error: npm not found. Please install Node.js and npm first."; exit 1; }
     echo "Installing MCP dependencies..."
-    cd "$MCP_DIR" && npm install --quiet --ignore-scripts
+    cd "$MCP_DIR" && npm ci --quiet --ignore-scripts
     echo "MCP dependencies installed."
 fi
 

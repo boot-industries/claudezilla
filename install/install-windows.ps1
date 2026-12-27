@@ -134,10 +134,10 @@ if (Test-Path (Join-Path $McpDir "package.json")) {
     Write-Host "Installing MCP server dependencies..."
     Push-Location $McpDir
     try {
-        & npm install --silent 2>$null
+        & npm ci --silent 2>$null
         Write-Host "[OK] MCP dependencies installed"
     } catch {
-        Write-Host "[WARN] Could not install MCP dependencies. Run 'npm install' in mcp/ manually."
+        Write-Host "[WARN] Could not install MCP dependencies. Run 'npm ci' in mcp/ manually."
     }
     Pop-Location
 }
