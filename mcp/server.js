@@ -310,7 +310,7 @@ async function runDiagnostics() {
   if (socketExists && authTokenExists) {
     try {
       const pingStart = Date.now();
-      const pingResult = await sendCommandOnce('ping', {});
+      const pingResult = await sendCommandOnce('ping', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       const pingLatency = Date.now() - pingStart;
       diagnostics.checks.push({
         name: 'connection_ping',
@@ -337,7 +337,7 @@ async function runDiagnostics() {
   const pingCheck = diagnostics.checks.find(c => c.name === 'connection_ping');
   if (pingCheck?.status === 'ok') {
     try {
-      const versionResult = await sendCommandOnce('version', {});
+      const versionResult = await sendCommandOnce('version', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       diagnostics.checks.push({
         name: 'extension_version',
         status: 'ok',
@@ -353,7 +353,7 @@ async function runDiagnostics() {
 
     // Check 5: Tab pool status
     try {
-      const tabsResult = await sendCommandOnce('getTabs', {});
+      const tabsResult = await sendCommandOnce('getTabs', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       diagnostics.checks.push({
         name: 'tab_pool',
         status: 'ok',
@@ -556,6 +556,10 @@ function buildErrorMessage(errCode, socketPath, authTokenFile) {
       return `Claudezilla error: ${errCode}. ${diagnostics}`;
   }
 }
+
+// firefox_diagnose and firefox_activate must answer even when the extension does
+// not: without this they wait for the 150 s command default.
+const PROBE_COMMAND_TIMEOUT_MS = 5000;
 
 const AUTH_TOKEN_WAIT_MS = 1000;
 const AUTH_TOKEN_POLL_MS = 50;
@@ -1706,7 +1710,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     // Query current window mode capabilities (non-fatal)
     let windowMode = null;
     try {
-      const modeResponse = await sendCommand('getWindowMode', {});
+      const modeResponse = await sendCommand('getWindowMode', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       if (modeResponse.success) {
         windowMode = modeResponse.result;
       }
