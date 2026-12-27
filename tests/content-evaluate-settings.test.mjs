@@ -54,12 +54,13 @@ function createContentScriptHarness({ storageDelayMs = 20, initialAllowEvaluate 
     readyState: 'complete',
     head: { appendChild() {}, querySelector() { return null; } },
     body: { appendChild() {}, removeChild() {} },
+    documentElement: { appendChild() {} },
     importNode(node) {
       return node;
     },
     createElement() {
       const elem = {
-        style: {},
+        style: { setProperty() {} },
         dataset: {},
         setAttribute() {},
         getAttribute() { return null; },

@@ -20,9 +20,12 @@ let watermarkElement = null;
 let watermarkShadow = null;  // Shadow DOM root for watermark
 let electronsElement = null;  // Reference inside shadow DOM
 let armsElement = null;       // Reference inside shadow DOM
-let focusglowElement = null;
+let focusglowElement = null; // Host element
+let focusglowFrame = null;   // Positioned box inside the shadow root
+let focusglowTarget = null;  // Element the glow currently follows
+let focusglowRaf = null;
 let speechBubbleElement = null;
-let focusglowTimeout = null;
+let focusglowTimeout = null; // Hold timer, then fade timer
 let electronTimeout = null;
 
 /**
@@ -259,6 +262,20 @@ const WATERMARK_SHADOW_CSS = `
 `;
 
 /**
+ * Style a shadow host. A shadow root shields its content, but page rules such
+ * as `div { padding: 5px }` still match the host itself, so everything is reset
+ * and set with !important.
+ * @param {HTMLElement} host
+ * @param {object} styles - CSS property name -> value
+ */
+function styleHost(host, styles) {
+  host.style.setProperty('all', 'initial', 'important');
+  for (const [name, value] of Object.entries(styles)) {
+    host.style.setProperty(name, value, 'important');
+  }
+}
+
+/**
  * Initialize watermark (Claude logo badge)
  */
 function initWatermark() {
@@ -273,16 +290,16 @@ function initWatermark() {
   watermarkShadow = watermarkElement.attachShadow({ mode: 'closed' });
 
   // Container styling (on host element, outside shadow)
-  watermarkElement.style.cssText = `
-    position: fixed;
-    bottom: 16px;
-    left: 16px;
-    width: 100px;
-    height: 100px;
-    z-index: 2147483647;
-    pointer-events: auto;
-    cursor: pointer;
-  `;
+  styleHost(watermarkElement, {
+    position: 'fixed',
+    bottom: '16px',
+    left: '16px',
+    width: '100px',
+    height: '100px',
+    'z-index': '2147483647',
+    'pointer-events': 'auto',
+    cursor: 'pointer',
+  });
 
   // SECURITY (AMO compliance): Build shadow DOM via DOM APIs instead of innerHTML
   // assignment. Avoids UNSAFE_VAR_ASSIGNMENT lint warning even though all inputs
@@ -312,7 +329,9 @@ function initWatermark() {
     browser.runtime.sendMessage({ action: 'openPopup' });
   });
 
-  document.body.appendChild(watermarkElement);
+  // Under <html>, not <body>: a body with a transform or filter would become
+  // the containing block and carry the badge off its corner.
+  document.documentElement.appendChild(watermarkElement);
 
   // Store references to elements inside shadow DOM for triggerElectrons
   speechBubbleElement = watermarkShadow.querySelector('.speech-bubble');
@@ -320,109 +339,184 @@ function initWatermark() {
   armsElement = watermarkShadow.querySelector('#claudezilla-arms');
 }
 
+const FOCUSGLOW_GAP_PX = 4;      // Target edge to outer edge of the glow border
+const FOCUSGLOW_GLIDE_MS = 300;  // Travel time between two targets
+const FOCUSGLOW_HOLD_MS = 2000;
+const FOCUSGLOW_FADE_MS = 2000;
+
+/**
+ * Focusglow shadow-DOM stylesheet. .frame carries position and fade, .glow the
+ * pulse: an animated opacity overrides a transition on the same element. The
+ * pulse must not scale, or the edges of a wide target drift off it.
+ */
+const FOCUSGLOW_SHADOW_CSS = `
+  .frame {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 6px;
+    opacity: 0;
+    transition: opacity ${FOCUSGLOW_FADE_MS}ms ease-out;
+  }
+  .frame.visible {
+    opacity: 1;
+    transition: opacity 1s ease-in;
+  }
+  .glow {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    border: 3px solid rgba(255, 215, 0, 0.9);
+    border-radius: inherit;
+    background: rgba(255, 215, 0, 0.15);
+    animation: claudezilla-sparkle 1.5s ease-in-out infinite;
+  }
+  .glow::before,
+  .glow::after {
+    content: '';
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,215,0,0.8) 50%, transparent 100%);
+  }
+  .glow::before {
+    top: 20%;
+    left: 10%;
+    animation: claudezilla-dust 1.8s ease-out infinite;
+    box-shadow:
+      30px 10px 0 0 rgba(255,215,0,0.7),
+      60px -5px 0 -1px rgba(255,255,255,0.6),
+      90px 15px 0 0 rgba(255,215,0,0.5);
+  }
+  .glow::after {
+    top: 60%;
+    right: 15%;
+    animation: claudezilla-dust-reverse 2.2s ease-out infinite 0.5s;
+    box-shadow:
+      -25px -10px 0 0 rgba(255,215,0,0.6),
+      -55px 5px 0 -1px rgba(255,255,255,0.5),
+      -80px -8px 0 0 rgba(255,215,0,0.4);
+  }
+  @keyframes claudezilla-sparkle {
+    0%, 100% {
+      opacity: 0.85;
+      box-shadow:
+        0 0 12px 4px rgba(255, 215, 0, 0.7),
+        0 0 24px 8px rgba(255, 165, 0, 0.5),
+        0 0 40px 16px rgba(255, 215, 0, 0.25),
+        inset 0 0 8px rgba(255, 215, 0, 0.3);
+    }
+    50% {
+      opacity: 1;
+      box-shadow:
+        0 0 16px 6px rgba(255, 215, 0, 0.8),
+        0 0 32px 12px rgba(255, 165, 0, 0.6),
+        0 0 48px 20px rgba(255, 215, 0, 0.3),
+        inset 0 0 12px rgba(255, 215, 0, 0.4);
+    }
+  }
+  @keyframes claudezilla-dust {
+    0% { transform: translate(0, 0) scale(1); opacity: 0.8; }
+    25% { transform: translate(3px, -8px) scale(0.8); opacity: 1; }
+    50% { transform: translate(-2px, -12px) scale(0.6); opacity: 0.6; }
+    75% { transform: translate(4px, -16px) scale(0.4); opacity: 0.3; }
+    100% { transform: translate(0, -20px) scale(0.2); opacity: 0; }
+  }
+  @keyframes claudezilla-dust-reverse {
+    0% { transform: translate(0, 0) scale(1); opacity: 0.8; }
+    25% { transform: translate(-4px, -6px) scale(0.7); opacity: 1; }
+    50% { transform: translate(2px, -10px) scale(0.5); opacity: 0.5; }
+    75% { transform: translate(-3px, -14px) scale(0.3); opacity: 0.2; }
+    100% { transform: translate(1px, -18px) scale(0.1); opacity: 0; }
+  }
+`;
+
 /**
  * Initialize focusglow element
  */
 function initFocusglow() {
   if (focusglowElement) return;
-  if (document.head.querySelector('#claudezilla-focusglow-styles')) return;
-
-  // Inject CSS animation
-  const style = document.createElement('style');
-  style.id = 'claudezilla-focusglow-styles';
-  style.textContent = `
-    @keyframes claudezilla-sparkle {
-      0%, 100% {
-        opacity: 0.85;
-        transform: scale(1);
-        box-shadow:
-          0 0 12px 4px rgba(255, 215, 0, 0.7),
-          0 0 24px 8px rgba(255, 165, 0, 0.5),
-          0 0 40px 16px rgba(255, 215, 0, 0.25),
-          inset 0 0 8px rgba(255, 215, 0, 0.3);
-      }
-      50% {
-        opacity: 1;
-        transform: scale(1.01);
-        box-shadow:
-          0 0 16px 6px rgba(255, 215, 0, 0.8),
-          0 0 32px 12px rgba(255, 165, 0, 0.6),
-          0 0 48px 20px rgba(255, 215, 0, 0.3),
-          inset 0 0 12px rgba(255, 215, 0, 0.4);
-      }
-    }
-    @keyframes claudezilla-dust {
-      0% { transform: translate(0, 0) scale(1); opacity: 0.8; }
-      25% { transform: translate(3px, -8px) scale(0.8); opacity: 1; }
-      50% { transform: translate(-2px, -12px) scale(0.6); opacity: 0.6; }
-      75% { transform: translate(4px, -16px) scale(0.4); opacity: 0.3; }
-      100% { transform: translate(0, -20px) scale(0.2); opacity: 0; }
-    }
-    @keyframes claudezilla-dust-reverse {
-      0% { transform: translate(0, 0) scale(1); opacity: 0.8; }
-      25% { transform: translate(-4px, -6px) scale(0.7); opacity: 1; }
-      50% { transform: translate(2px, -10px) scale(0.5); opacity: 0.5; }
-      75% { transform: translate(-3px, -14px) scale(0.3); opacity: 0.2; }
-      100% { transform: translate(1px, -18px) scale(0.1); opacity: 0; }
-    }
-    #claudezilla-focusglow {
-      position: absolute;
-      pointer-events: none;
-      z-index: 2147483646;
-      border-radius: 6px;
-      border: 3px solid rgba(255, 215, 0, 0.9);
-      background: rgba(255, 215, 0, 0.15);
-      box-shadow:
-        0 0 15px 6px rgba(255, 215, 0, 0.8),
-        0 0 30px 12px rgba(255, 165, 0, 0.6),
-        0 0 50px 20px rgba(255, 215, 0, 0.35);
-      animation: claudezilla-sparkle 1.5s ease-in-out infinite;
-      transition: top 0.3s ease-out, left 0.3s ease-out, width 0.3s ease-out, height 0.3s ease-out;
-      display: none;
-      opacity: 0;
-    }
-    #claudezilla-focusglow.visible {
-      opacity: 1;
-      transition: top 0.3s ease-out, left 0.3s ease-out, width 0.3s ease-out, height 0.3s ease-out, opacity 1s ease-in;
-    }
-    #claudezilla-focusglow.fading {
-      opacity: 0;
-      transition: top 0.3s ease-out, left 0.3s ease-out, width 0.3s ease-out, height 0.3s ease-out, opacity 2s ease-out;
-    }
-    #claudezilla-focusglow.visible::before,
-    #claudezilla-focusglow.visible::after {
-      content: '';
-      position: absolute;
-      width: 4px;
-      height: 4px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,215,0,0.8) 50%, transparent 100%);
-      pointer-events: none;
-    }
-    #claudezilla-focusglow.visible::before {
-      top: 20%;
-      left: 10%;
-      animation: claudezilla-dust 1.8s ease-out infinite;
-      box-shadow:
-        30px 10px 0 0 rgba(255,215,0,0.7),
-        60px -5px 0 -1px rgba(255,255,255,0.6),
-        90px 15px 0 0 rgba(255,215,0,0.5);
-    }
-    #claudezilla-focusglow.visible::after {
-      top: 60%;
-      right: 15%;
-      animation: claudezilla-dust-reverse 2.2s ease-out infinite 0.5s;
-      box-shadow:
-        -25px -10px 0 0 rgba(255,215,0,0.6),
-        -55px 5px 0 -1px rgba(255,255,255,0.5),
-        -80px -8px 0 0 rgba(255,215,0,0.4);
-    }
-  `;
-  document.head.appendChild(style);
 
   focusglowElement = document.createElement('div');
   focusglowElement.id = 'claudezilla-focusglow';
-  document.body.appendChild(focusglowElement);
+  styleHost(focusglowElement, {
+    position: 'absolute',
+    top: '0',
+    left: '0',
+    width: '0',
+    height: '0',
+    'z-index': '2147483646',
+    'pointer-events': 'none',
+    display: 'none',
+  });
+
+  const shadow = focusglowElement.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = FOCUSGLOW_SHADOW_CSS;
+  shadow.appendChild(style);
+
+  focusglowFrame = document.createElement('div');
+  focusglowFrame.className = 'frame';
+  const glow = document.createElement('div');
+  glow.className = 'glow';
+  focusglowFrame.appendChild(glow);
+  shadow.appendChild(focusglowFrame);
+
+  document.documentElement.appendChild(focusglowElement);
+}
+
+let focusglowBox = null;       // Last drawn box, viewport coordinates
+let focusglowGlideFrom = null; // Box the current glide started at
+let focusglowGlideStart = 0;
+
+/**
+ * Draw the glow around its target, then again on every frame while it is shown,
+ * so it stays on the target through scrolling (of the page or an inner
+ * container) and layout changes.
+ */
+function trackFocusglow() {
+  if (!focusglowTarget) return;
+  focusglowRaf = requestAnimationFrame(trackFocusglow);
+
+  const rect = focusglowTarget.getBoundingClientRect();
+  // The host sits at its containing block's origin, wherever the page puts it.
+  const origin = focusglowElement.getBoundingClientRect();
+  const page = document.documentElement;
+  // Stay inside the page: past its edge the border would be cut off or would
+  // make the page scrollable.
+  const goal = {
+    left: Math.max(rect.left - FOCUSGLOW_GAP_PX, -window.scrollX),
+    top: Math.max(rect.top - FOCUSGLOW_GAP_PX, -window.scrollY),
+    right: Math.min(rect.right + FOCUSGLOW_GAP_PX, page.scrollWidth - window.scrollX),
+    bottom: Math.min(rect.bottom + FOCUSGLOW_GAP_PX, page.scrollHeight - window.scrollY),
+  };
+
+  let box = goal;
+  if (focusglowGlideFrom) {
+    const t = Math.min(1, (performance.now() - focusglowGlideStart) / FOCUSGLOW_GLIDE_MS);
+    const eased = 1 - (1 - t) ** 3;
+    const from = focusglowGlideFrom;
+    const mix = (side) => from[side] + (goal[side] - from[side]) * eased;
+    box = { left: mix('left'), top: mix('top'), right: mix('right'), bottom: mix('bottom') };
+    if (t === 1) focusglowGlideFrom = null;
+  }
+  focusglowBox = box;
+
+  const { style } = focusglowFrame;
+  // Hidden or removed target: nothing to surround
+  style.visibility = rect.width > 0 && rect.height > 0 ? 'visible' : 'hidden';
+  style.left = `${box.left - origin.left}px`;
+  style.top = `${box.top - origin.top}px`;
+  style.width = `${box.right - box.left}px`;
+  style.height = `${box.bottom - box.top}px`;
+}
+
+function hideFocusglow() {
+  clearTimeout(focusglowTimeout);
+  cancelAnimationFrame(focusglowRaf);
+  focusglowTarget = null;
+  focusglowFrame.classList.remove('visible');
+  focusglowElement.style.setProperty('display', 'none', 'important');
 }
 
 /**
@@ -434,32 +528,34 @@ function moveFocusTo(el) {
     return;
   }
 
-  const rect = el.getBoundingClientRect();
-  focusglowElement.style.display = 'block';
-  focusglowElement.style.top = `${rect.top + window.scrollY - 4}px`;
-  focusglowElement.style.left = `${rect.left + window.scrollX - 4}px`;
-  focusglowElement.style.width = `${rect.width + 8}px`;
-  focusglowElement.style.height = `${rect.height + 8}px`;
+  if (focusglowTarget !== el) {
+    // Glide from the previous target only while the glow is on screen
+    focusglowGlideFrom = focusglowTarget ? focusglowBox : null;
+    focusglowGlideStart = performance.now();
+    focusglowTarget = el;
+  }
 
-  // Fade in (1s)
-  focusglowElement.classList.remove('fading');
-  focusglowElement.classList.add('visible');
+  // Corners concentric with the target's own
+  const targetStyle = window.getComputedStyle(el);
+  for (const corner of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']) {
+    focusglowFrame.style[corner] = '';
+    focusglowFrame.style[corner] = targetStyle[corner].split(' ')
+      .map((radius) => `max(6px, calc(${radius} + ${FOCUSGLOW_GAP_PX}px))`).join(' ');
+  }
 
-  // Fade out after idle (2s fade)
+  focusglowElement.style.setProperty('display', 'block', 'important');
+  cancelAnimationFrame(focusglowRaf);
+  // Also flushes the layout of the just-shown frame, so the fade-in has a start
+  trackFocusglow();
+  focusglowFrame.getBoundingClientRect();
+  focusglowFrame.classList.add('visible');
+
+  // Hold, fade out, then stop
   clearTimeout(focusglowTimeout);
   focusglowTimeout = setTimeout(() => {
-    if (focusglowElement) {
-      focusglowElement.classList.remove('visible');
-      focusglowElement.classList.add('fading');
-      // Hide after fade completes
-      setTimeout(() => {
-        if (focusglowElement && focusglowElement.classList.contains('fading')) {
-          focusglowElement.style.display = 'none';
-          focusglowElement.classList.remove('fading');
-        }
-      }, 2000);
-    }
-  }, 2000);
+    focusglowFrame.classList.remove('visible');
+    focusglowTimeout = setTimeout(hideFocusglow, FOCUSGLOW_FADE_MS);
+  }, FOCUSGLOW_HOLD_MS);
 }
 
 /**
@@ -488,10 +584,10 @@ function triggerElectrons() {
  */
 function updateVisuals() {
   if (watermarkElement) {
-    watermarkElement.style.display = settings.showWatermark ? 'flex' : 'none';
+    watermarkElement.style.setProperty('display', settings.showWatermark ? 'flex' : 'none', 'important');
   }
   if (focusglowElement && !settings.showFocusglow) {
-    focusglowElement.style.display = 'none';
+    hideFocusglow();
   }
 }
 
@@ -2603,6 +2699,15 @@ async function handleConsent(params = {}) {
 }
 
 /**
+ * Hide or restore the watermark and the glow around a screenshot
+ */
+function setEffectsOpacity(opacity) {
+  for (const host of [watermarkElement, focusglowElement]) {
+    host?.style.setProperty('opacity', opacity, 'important');
+  }
+}
+
+/**
  * Handle messages from background script
  */
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -2645,12 +2750,12 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
 
         case 'hideWatermark':
-          if (watermarkElement) watermarkElement.style.opacity = '0';
+          setEffectsOpacity('0');
           result = { hidden: true };
           break;
 
         case 'showWatermark':
-          if (watermarkElement) watermarkElement.style.opacity = '';
+          setEffectsOpacity('1');
           result = { hidden: false };
           break;
 

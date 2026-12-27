@@ -51,6 +51,12 @@
 - `*.example.com` in `allowedDomains` matches every subdomain depth, not only the first.
 - The installers run `npm ci` against a committed `mcp/package-lock.json`. Transitive dependencies
   with advisories (`cross-spawn`, `zod`, `hono`) are updated.
+- The focus glow fits its element: the same 4 px on every side, with matching corners. It was 6 px too
+  large at the right and bottom, and pages with a positioned `body`, an inner scroller, a late layout
+  change or their own `div` rules moved it off the element. It now follows the element while shown.
+- The focus glow fades in and out; it used to appear and vanish at once. It no longer makes a page
+  scroll sideways, and screenshots no longer show it.
+- Page CSS can no longer frame or move the watermark badge. Its artwork is unchanged.
 - Tool descriptions state that `firefox_press_key` events are synthetic (Enter does not submit a
   form) and that `firefox_evaluate` runs in the extension's isolated context.
 - The popup shows the version from the extension manifest.

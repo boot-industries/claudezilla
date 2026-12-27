@@ -51,7 +51,7 @@ function createHarness({ execCommandResult = true, contentEditable = true, htmlT
   };
 
   const stubElement = () => ({
-    style: {}, dataset: {},
+    style: { setProperty() {} }, dataset: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     setAttribute() {}, getAttribute() { return null; },
     appendChild() {}, removeChild() {},
@@ -67,6 +67,7 @@ function createHarness({ execCommandResult = true, contentEditable = true, htmlT
     readyState: 'complete',
     head: { appendChild() {}, querySelector() { return null; } },
     body: { appendChild() {}, removeChild() {} },
+    documentElement: { appendChild() {} },
     importNode(node) { return node; },
     createElement: stubElement,
     querySelector(selector) { return selector === '.ProseMirror' ? editor : null; },
@@ -89,6 +90,7 @@ function createHarness({ execCommandResult = true, contentEditable = true, htmlT
     innerWidth: 1024, innerHeight: 768, scrollX: 0, scrollY: 0,
     addEventListener() {}, removeEventListener() {},
     getSelection() { return selection; },
+    getComputedStyle() { return new Proxy({}, { get: () => '0px' }); },
   };
   windowObj.window = windowObj;
   windowObj.top = windowObj;
@@ -100,6 +102,9 @@ function createHarness({ execCommandResult = true, contentEditable = true, htmlT
     console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
     setInterval, clearInterval, setTimeout, clearTimeout,
     URL,
+    performance,
+    requestAnimationFrame() { return 0; },
+    cancelAnimationFrame() {},
     Event: class { constructor(type) { this.type = type; } },
     InputEvent: class { constructor(type) { this.type = type; } },
     DOMParser: class {
