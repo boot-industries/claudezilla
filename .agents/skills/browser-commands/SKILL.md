@@ -1,0 +1,78 @@
+---
+name: browser-commands
+description: Reference for Claudezilla host commands (window, tab, page, devtools, focus loop) and multi-agent tab ownership. Read before adding or changing a command, tool behavior or tab pool logic.
+---
+
+## Commands
+
+### Browser Control
+| Command | Description |
+|---------|-------------|
+| ping | Test connection |
+| version | Get host version |
+| createWindow | Open URL in shared 12-tab pool (auto-fallback on private mode failure) |
+| navigate | Navigate an owned pool tab or an attached tab to URL; never creates a window |
+| getActiveTab | Selected tab of the current window |
+| closeTab | Close tab by ID |
+| closeWindow | Close the Claudezilla window (refused only when tabs of two or more different agents are open; an adopted user window keeps the window and closes only the tracked tabs) |
+| getTabs | List tabs with ownership |
+| listAllTabs | List every open tab across windows |
+| attachTab / detachTab | Drive (or release) a user tab in place |
+| getWindows | List windows as `{windowId, private, focused, tabCount}` |
+| resizeWindow | Resize/reposition a window |
+| setViewport | Apply a device viewport preset |
+| setPrivateMode | Private (default) or regular windows for new Claudezilla windows |
+| getWindowMode | Query private mode capability and current window state |
+| handleConsent | Dismiss cookie/consent dialogs |
+| goodbye | Agent session ending: close that agent's tabs |
+| quitBrowser | Close every window (clean quit, Claudezilla window last); CLI/supervisor only, opt-in via `CLAUDEZILLA_ALLOW_QUIT` |
+
+### Page Interaction
+| Command | Description |
+|---------|-------------|
+| getContent | Visible page text (`ref`/selector scope, 20K chars per call, `offset` paging, HTML opt-in) |
+| click | Click element by `ref` or selector |
+| type | Type text by `ref` or selector (React/Angular compatible) |
+| pressKey | Send keyboard events |
+| scroll | Scroll to element/position (instant by default) |
+| waitFor | Wait for element, text or URL pattern |
+| screenshot | Vision-sized capture (`maxEdge` 1568, `region` zoom) with dynamic readiness detection |
+
+### Page Analysis
+| Command | Description |
+|---------|-------------|
+| getPageState | Structured JSON (headings, links, buttons, inputs, images, landmarks; headings, links, buttons and inputs carry `ref`) |
+| getAccessibilitySnapshot | Compact text tree with `[ref_N]` handles (200 node default, `filter: interactive`, `format: json`) |
+| find | Elements by visible text or accessible name, with refs and landmark context |
+| getElementInfo | Element attributes, styles |
+| evaluate | Run JS in page context |
+
+### DevTools
+| Command | Description |
+|---------|-------------|
+| getConsoleLogs | Uncaught errors and unhandled promise rejections (page `console.*` calls are not captured) |
+| getNetworkRequests | XHR/fetch with timing |
+
+### Focus Loop
+| Command | Description |
+|---------|-------------|
+| startLoop | Start iterative loop with prompt and max iterations |
+| stopLoop | Stop the active loop |
+| getLoopState | Get current loop state |
+| incrementLoopIteration | Advance the loop (called by the stop hook) |
+
+### Multi-Agent
+| Command | Description |
+|---------|-------------|
+| requestTabSpace / grantTabSpace / getSlotRequests | Tab-pool slot requests and 30-second reservations |
+| cleanupOrphanedTabs | Close an idle agent's tabs (MCP-side reaper) |
+
+## Multi-Agent Safety
+
+- **Tab ownership:** Pool tabs record their creator; close and navigate are owner-checked; content commands are checked only when a `tabId` is passed (the MCP server injects the agent's current tab once it has one; before that the window's active tab is used unchecked). Attached tabs are owner-checked only on close, and another agent can re-attach an attached tab. Owner `unknown` bypasses the check.
+- **Tab pool:** 12 tabs shared; agents can only evict their own tabs
+- **Mercy system:** `firefox_request_tab_space` / `firefox_grant_tab_space` with 30-second slot reservations
+- **Screenshot mutex:** Serialized via promise chain; if another agent has held it >2.5s the caller gets `Screenshot mutex held by another agent` (internal code `MUTEX_BUSY`)
+- **Agent IDs:** `agent_<128-bit-hex>_<pid>` (truncated to 12 chars in logs)
+- **Session cleanup:** bounded `goodbye` (2 s, never autostarts the browser) on SIGINT/SIGTERM/SIGHUP, stdin end and beforeExit; each MCP server closes its own agent's pool tabs after 10 min without a tool call (`CLAUDEZILLA_AGENT_TIMEOUT_MS`, `0` disables)
+
