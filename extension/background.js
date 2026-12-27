@@ -321,6 +321,9 @@ function redactSensitiveUrl(url) {
   }
 }
 
+// Error strings reach other agents: a full ID would let them act as its owner.
+const shortAgentId = (id) => (typeof id === 'string' && id.length > 12 ? `${id.slice(0, 12)}...` : String(id));
+
 /**
  * SECURITY: Validate URL scheme before navigation
  * Prevents javascript:, data: injection attacks
@@ -355,7 +358,7 @@ function verifyTabOwnership(tabId, agentId, operation) {
   // Allow operations on tabs with 'unknown' owner (legacy compatibility)
   // But if both have IDs and they don't match, deny
   if (tabEntry.ownerId !== 'unknown' && agentId && tabEntry.ownerId !== agentId) {
-    throw new Error(`OWNERSHIP: Cannot ${operation} tab ${tabId} (owned by ${tabEntry.ownerId}, you are ${agentId})`);
+    throw new Error(`OWNERSHIP: Cannot ${operation} tab ${tabId} (owned by ${shortAgentId(tabEntry.ownerId)}, you are ${shortAgentId(agentId)})`);
   }
   return tabEntry;
 }
@@ -1288,7 +1291,7 @@ async function handleCliCommand(message) {
         if (isAttachedTab(closeTabId)) {
           const att = attachedTabs.get(closeTabId);
           if (att.ownerId !== 'unknown' && att.ownerId !== agentId) {
-            throw new Error(`OWNERSHIP: Attached tab ${closeTabId} was attached by ${att.ownerId}. You (${agentId}) cannot close it.`);
+            throw new Error(`OWNERSHIP: Attached tab ${closeTabId} was attached by ${shortAgentId(att.ownerId)}. You (${shortAgentId(agentId)}) cannot close it.`);
           }
           attachedTabs.delete(closeTabId);
           await persistAttachedTabs();
@@ -1311,7 +1314,7 @@ async function handleCliCommand(message) {
         // Note: 'unknown' ownership allows any agent to close (legacy tabs created without agentId)
         // This is intentional for backward compatibility, but new tabs always have agentId
         if (tabEntry.ownerId !== 'unknown' && tabEntry.ownerId !== agentId) {
-          throw new Error(`OWNERSHIP: Tab ${closeTabId} was created by ${tabEntry.ownerId}. You (${agentId}) cannot close another agent's tab.`);
+          throw new Error(`OWNERSHIP: Tab ${closeTabId} was created by ${shortAgentId(tabEntry.ownerId)}. You (${shortAgentId(agentId)}) cannot close another agent's tab.`);
         }
 
         // Remove from tracking
@@ -1643,7 +1646,7 @@ async function handleCliCommand(message) {
 
         if (hasMultipleOwners && !isOnlyOwner && agentId) {
           const otherOwners = [...tabOwners].filter(o => o !== agentId);
-          throw new Error(`OWNERSHIP: Cannot close window - other agents have tabs open: ${otherOwners.join(', ')}. Use firefox_close_tab to close your own tabs.`);
+          throw new Error(`OWNERSHIP: Cannot close window - other agents have tabs open: ${otherOwners.map(shortAgentId).join(', ')}. Use firefox_close_tab to close your own tabs.`);
         }
 
         const winId = claudezillaWindow.windowId;
