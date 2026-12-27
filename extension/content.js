@@ -1470,16 +1470,83 @@ async function click(params) {
   };
 }
 
+function escapeHtmlText(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeHtmlAttr(s) {
+  return escapeHtmlText(s).replace(/"/g, '&quot;');
+}
+
+// Formatting elements kept by sanitizeRichHtml.
+const RICH_HTML_KEPT = new Set([
+  'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'A', 'UL', 'OL', 'LI',
+  'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'CODE',
+]);
+// Elements removed with their content; any other element is replaced by its children.
+const RICH_HTML_DROPPED = new Set([
+  'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'NOSCRIPT', 'TEXTAREA', 'SELECT', 'SVG', 'MATH',
+]);
+const RICH_HTML_LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+
+function richLinkHref(element) {
+  const href = element.getAttribute('href');
+  if (!href) return null;
+  try {
+    const url = new URL(href, document.baseURI);
+    return RICH_HTML_LINK_SCHEMES.has(url.protocol) ? url.href : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function renderRichNodes(nodes) {
+  let out = '';
+  for (const node of nodes) {
+    if (node.nodeType === 3) {
+      out += escapeHtmlText(node.nodeValue);
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const name = node.nodeName.toUpperCase();
+    if (RICH_HTML_DROPPED.has(name)) continue;
+    if (name === 'BR') {
+      out += '<br>';
+      continue;
+    }
+    const children = renderRichNodes(node.childNodes);
+    if (!RICH_HTML_KEPT.has(name)) {
+      out += children;
+      continue;
+    }
+    const tag = name.toLowerCase();
+    const href = name === 'A' ? richLinkHref(node) : null;
+    out += `<${tag}${href ? ` href="${escapeHtmlAttr(href)}"` : ''}>${children}</${tag}>`;
+  }
+  return out;
+}
+
+/**
+ * SECURITY: Rebuild caller-supplied HTML from an element allow-list.
+ *
+ * insertHTML runs event handlers found in its input (<img onerror>), which
+ * would execute script in the page without the firefox_evaluate opt-in. The
+ * input is parsed in an inert document and never reaches the page as markup:
+ * the output holds only fixed tag names, escaped text and validated link URLs.
+ */
+function sanitizeRichHtml(html) {
+  return renderRichNodes(new DOMParser().parseFromString(String(html), 'text/html').body.childNodes);
+}
+
 /**
  * Plain text to HTML for a rich-text editor: blank lines separate paragraphs,
  * a single line break stays a line break.
  */
 function plainTextToHtml(text) {
-  const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return text
     .replace(/\r\n?/g, '\n')
     .split(/\n{2,}/)
-    .map(block => `<p>${escape(block).replace(/\n/g, '<br>')}</p>`)
+    .map(block => `<p>${escapeHtmlText(block).replace(/\n/g, '<br>')}</p>`)
     .join('');
 }
 
@@ -1489,7 +1556,7 @@ function plainTextToHtml(text) {
  * @param {string} params.selector - CSS selector for input element
  * @param {string} params.text - Text to type
  * @param {boolean} params.clear - Whether to clear existing value first
- * @param {string} params.html - Rich text for a contenteditable editor (optional)
+ * @param {string} params.html - Rich text for a contenteditable editor (optional, sanitised)
  * @param {boolean} params.autoWait - Whether to auto-wait for element (default: true)
  * @param {number} params.waitTimeout - Max time to wait for element in ms (default: 5000)
  * @returns {Promise<object>} Result
@@ -1557,7 +1624,10 @@ async function type(params) {
     // parses it with its schema, so paragraphs, bold, links, lists survive.
     // (A synthetic paste event would be cleaner, but Firefox ignores the
     // clipboardData passed to the ClipboardEvent constructor.)
-    const html = params.html !== undefined ? params.html : plainTextToHtml(text);
+    const html = params.html !== undefined ? sanitizeRichHtml(params.html) : plainTextToHtml(text);
+    if (params.html !== undefined && html === '') {
+      throw new Error('html contained no allowed elements or text');
+    }
     const selection = window.getSelection();
     if (clear) {
       selection.selectAllChildren(element);

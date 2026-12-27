@@ -196,6 +196,16 @@ Users opt in via the popup checkbox in the **Security** section, which sets `cla
 
 **For AMO reviewers:** The denylist (`extension/content.js` `BLOCKED_EXPRESSION_PATTERNS`) is intentionally conservative and intended only as a secondary safety net. The primary control is the user-toggled `allowEvaluate` storage flag, checked at the top of `evaluate()` (`extension/content.js`).
 
+### 13. Rich-Text Insertion (v0.7.8)
+
+`firefox_type` writes `contenteditable` elements through `document.execCommand('insertHTML')`, which runs event handlers found in its input:
+
+- **Allow-list:** `html` is parsed in an inert document and rebuilt from a fixed list of formatting elements before insertion. No attributes, event handlers, scripts or frames survive, and links keep their target only when it is `http:`, `https:` or `mailto:`.
+- **Plain text:** `text` is always escaped.
+- **Inputs and textareas** never take HTML.
+
+**Why:** `firefox_type` is pre-approved. Unfiltered markup would run script in the page and bypass the `firefox_evaluate` opt-in (§12).
+
 ## Prompt Injection Mitigation
 
 ### The Risk

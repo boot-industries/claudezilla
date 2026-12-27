@@ -767,7 +767,7 @@ const TOOLS = [
         },
         html: {
           type: 'string',
-          description: 'Rich-text editors only (contenteditable): HTML to insert instead of text, keeping bold, italic, links, lists, quotes, headings. Without it, blank lines in text become paragraphs.',
+          description: 'Rich-text editors only (contenteditable): HTML to insert instead of text, keeping bold, italic, links, lists, quotes, headings. Without it, blank lines in text become paragraphs. Allowed: p, br, b/strong, i/em, u, s/strike/del, a (http, https, mailto links), ul, ol, li, blockquote, h1-h6, pre, code. Anything else is unwrapped to its text or dropped.',
         },
       },
       required: ['text'],

@@ -11,7 +11,18 @@ import vm from 'node:vm';
 const contentSource = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8');
 const pointerClickSource = readFileSync(new URL('../extension/pointer-click.js', import.meta.url), 'utf8');
 
-function createHarness({ execCommandResult = true, contentEditable = true } = {}) {
+// Hand-built parse trees: node has no HTML parser, so each test states the tree
+// its html parses to.
+const text = (nodeValue) => ({ nodeType: 3, nodeName: '#text', nodeValue, childNodes: [] });
+const el = (nodeName, attributes, ...childNodes) => ({
+  nodeType: 1,
+  nodeName,
+  nodeValue: null,
+  childNodes,
+  getAttribute: (name) => attributes[name] ?? null,
+});
+
+function createHarness({ execCommandResult = true, contentEditable = true, htmlTrees = {} } = {}) {
   let runtimeListener = null;
   const calls = { execCommand: [], selection: [] };
 
@@ -51,6 +62,7 @@ function createHarness({ execCommandResult = true, contentEditable = true } = {}
   });
 
   const document = {
+    baseURI: 'https://example.com/',
     title: 'Test Page',
     readyState: 'complete',
     head: { appendChild() {}, querySelector() { return null; } },
@@ -87,10 +99,12 @@ function createHarness({ execCommandResult = true, contentEditable = true } = {}
     document,
     console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
     setInterval, clearInterval, setTimeout, clearTimeout,
+    URL,
     Event: class { constructor(type) { this.type = type; } },
     InputEvent: class { constructor(type) { this.type = type; } },
     DOMParser: class {
-      parseFromString() {
+      parseFromString(source, mimeType) {
+        if (mimeType === 'text/html') return { body: { childNodes: htmlTrees[source] } };
         return { documentElement: { querySelector() { return null; }, querySelectorAll() { return []; } } };
       }
     },
@@ -132,12 +146,52 @@ describe('firefox_type on a contenteditable', () => {
     assert.deepEqual(h2.calls.selection, [['removeAll'], ['addRange', true, true]]);
   });
 
-  it('inserts the html parameter as is', async () => {
-    const h = createHarness();
+  it('keeps the allowed formatting of the html parameter', async () => {
     const html = '<p><strong>bold</strong> and a <a href="https://example.com/">link</a></p><ul><li><p>One</p></li></ul>';
+    const h = createHarness({
+      htmlTrees: {
+        [html]: [
+          el('P', {},
+            el('STRONG', {}, text('bold')),
+            text(' and a '),
+            el('A', { href: 'https://example.com/' }, text('link'))),
+          el('UL', {}, el('LI', {}, el('P', {}, text('One')))),
+        ],
+      },
+    });
     const res = await h.type({ text: 'bold and a link', html });
     assert.equal(res.success, true, res.error);
     assert.deepEqual(h.calls.execCommand, [{ command: 'insertHTML', value: html }]);
+  });
+
+  it('strips everything that could run script from the html parameter', async () => {
+    const h = createHarness({
+      htmlTrees: {
+        hostile: [
+          el('P', {},
+            text('ok'),
+            el('IMG', { src: 'x', onerror: 'alert(1)' }),
+            el('A', { href: 'javascript:alert(1)' }, text('l')),
+            el('SCRIPT', {}, text('alert(1)')),
+            el('SPAN', { onclick: 'alert(1)' }, text('s')),
+            el('STRONG', { onclick: 'alert(1)' }, text('b & <c>'))),
+        ],
+      },
+    });
+    const res = await h.type({ text: 'x', html: 'hostile' });
+    assert.equal(res.success, true, res.error);
+    assert.deepEqual(h.calls.execCommand, [{
+      command: 'insertHTML',
+      value: '<p>ok<a>l</a>s<strong>b &amp; &lt;c&gt;</strong></p>',
+    }]);
+  });
+
+  it('refuses html with nothing allowed in it before touching the editor', async () => {
+    const h = createHarness({ htmlTrees: { hostile: [el('SCRIPT', {}, text('alert(1)'))] } });
+    const res = await h.type({ text: 'x', html: 'hostile' });
+    assert.equal(res.success, false);
+    assert.match(res.error, /no allowed/);
+    assert.deepEqual(h.calls, { execCommand: [], selection: [] });
   });
 
   it('empties the editor with an empty text instead of inserting an empty paragraph', async () => {
@@ -158,8 +212,12 @@ describe('firefox_type on a contenteditable', () => {
   });
 
   it('reports an error rather than dropping formatting when html cannot be inserted', async () => {
-    const h = createHarness({ execCommandResult: false });
-    const res = await h.type({ text: 'x', html: '<p><strong>x</strong></p>' });
+    const html = '<p><strong>x</strong></p>';
+    const h = createHarness({
+      execCommandResult: false,
+      htmlTrees: { [html]: [el('P', {}, el('STRONG', {}, text('x')))] },
+    });
+    const res = await h.type({ text: 'x', html });
     assert.equal(res.success, false);
     assert.match(res.error, /html could not be inserted/);
   });
