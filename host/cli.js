@@ -144,7 +144,7 @@ Page Commands:
   screenshot                    Capture screenshot (base64)
 
 DevTools Commands:
-  getConsoleLogs [--level error] [--clear true] [--limit 100]  Get console logs
+  getConsoleLogs [--clear true] [--limit 100]  Get uncaught page errors
   getNetworkRequests [--type xhr] [--status error] [--limit 50]  Get network requests
   evaluate --expression <js>    Execute JavaScript in page context
   waitFor --selector <sel> [--timeout 10000]  Wait for element to appear
@@ -160,7 +160,7 @@ Examples:
   claudezilla-cli createWindow --url https://example.com
   claudezilla-cli navigate --url https://example.com
   claudezilla-cli click --selector "button[type=submit]"
-  claudezilla-cli getConsoleLogs --level error    # See JS errors
+  claudezilla-cli getConsoleLogs                  # See JS errors
   claudezilla-cli evaluate --expression "document.title"
   claudezilla-cli waitFor --selector ".loading-done"
   claudezilla-cli closeWindow --windowId 123

@@ -550,22 +550,14 @@ function initVisuals() {
 // DON'T auto-initialize visuals - wait for background.js to tell us this is a Claudezilla tab
 // initVisuals() will be called via 'enableClaudezillaVisuals' message from background.js
 
-// ===== CONSOLE LOG CAPTURE =====
-// SECURITY: Console capture is OPT-IN to prevent leaking sensitive data
-// Call enableConsoleCapture() to start capturing, or it auto-enables on first getConsoleLogs call
-
-// Console log capture state
+// ===== PAGE ERROR CAPTURE =====
+// SECURITY: capture is OPT-IN to prevent leaking sensitive data: it starts with
+// the first getConsoleLogs call. Only uncaught errors and unhandled rejections
+// are captured. A content script runs in an isolated world with its own console
+// object, so it cannot see the page's console.* calls and does not try to.
 const capturedLogs = [];
 const MAX_LOGS = 500;
 let consoleCaptureEnabled = false;
-
-const originalConsole = {
-  log: console.log.bind(console),
-  warn: console.warn.bind(console),
-  error: console.error.bind(console),
-  info: console.info.bind(console),
-  debug: console.debug.bind(console),
-};
 
 function captureLog(level, args) {
   // Only capture if enabled
@@ -599,13 +591,6 @@ function enableConsoleCapture() {
   if (consoleCaptureEnabled) return;
   consoleCaptureEnabled = true;
 
-  // Override console methods
-  console.log = (...args) => { captureLog('log', args); originalConsole.log(...args); };
-  console.warn = (...args) => { captureLog('warn', args); originalConsole.warn(...args); };
-  console.error = (...args) => { captureLog('error', args); originalConsole.error(...args); };
-  console.info = (...args) => { captureLog('info', args); originalConsole.info(...args); };
-  console.debug = (...args) => { captureLog('debug', args); originalConsole.debug(...args); };
-
   // Capture uncaught errors
   window.addEventListener('error', (event) => {
     captureLog('error', [`Uncaught Error: ${event.message} at ${event.filename}:${event.lineno}:${event.colno}`]);
@@ -615,17 +600,16 @@ function enableConsoleCapture() {
     captureLog('error', [`Unhandled Promise Rejection: ${event.reason}`]);
   });
 
-  originalConsole.log('[claudezilla] Console capture enabled');
+  console.log('[claudezilla] Page error capture enabled');
 }
 
 /**
- * Get captured console logs
+ * Get captured page errors
  * SECURITY: Auto-enables capture on first call (opt-in behavior)
  * @param {object} params - Parameters
- * @param {string} params.level - Filter by level (log, warn, error, info, debug)
  * @param {boolean} params.clear - Clear logs after returning
  * @param {number} params.limit - Max logs to return (default 100)
- * @returns {object} Console logs
+ * @returns {object} Captured errors
  */
 function getConsoleLogs(params = {}) {
   // SECURITY: Auto-enable capture on first request
@@ -634,15 +618,9 @@ function getConsoleLogs(params = {}) {
     enableConsoleCapture();
   }
 
-  const { level, clear = false, limit = 100 } = params;
+  const { clear = false, limit = 100 } = params;
 
-  let logs = [...capturedLogs];
-
-  if (level) {
-    logs = logs.filter(log => log.level === level);
-  }
-
-  logs = logs.slice(-limit);
+  const logs = capturedLogs.slice(-limit);
 
   if (clear) {
     capturedLogs.length = 0;

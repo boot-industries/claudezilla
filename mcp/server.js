@@ -1021,18 +1021,13 @@ const TOOLS = [
   // ===== DEVTOOLS FEATURES =====
   {
     name: 'firefox_get_console',
-    description: 'Get captured console logs from the page. Captures console.log, console.warn, console.error, and uncaught exceptions. Works on background tabs.',
+    description: 'Get uncaught errors and unhandled promise rejections from the page. Capture starts with the first call on a page, so call it once before reproducing a problem. The page\'s own console.* calls are not captured. Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
         tabId: {
           type: 'number',
           description: 'Tab ID (default: your current tab)',
-        },
-        level: {
-          type: 'string',
-          description: 'Filter by log level: log, warn, error, info, debug',
-          enum: ['log', 'warn', 'error', 'info', 'debug'],
         },
         clear: {
           type: 'boolean',
