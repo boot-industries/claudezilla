@@ -23,7 +23,7 @@ import { resolve as resolvePath, extname, dirname, basename, join, sep } from 'p
 import { getSocketPath, getAuthTokenPath } from '../host/ipc.js';
 import { requestOverSocket } from './socket-request.js';
 import { createAgentReaper, resolveAgentTimeout } from './agent-reaper.js';
-import { createAutostart, withAutostartDetail } from './autostart.js';
+import { createAutostart, probeHostSocket, withAutostartDetail } from './autostart.js';
 
 // Single source of truth for the MCP server version. Reading from
 // package.json at module load keeps the version response in sync with the
@@ -557,6 +557,25 @@ function buildErrorMessage(errCode, socketPath, authTokenFile) {
   }
 }
 
+const AUTH_TOKEN_WAIT_MS = 1000;
+const AUTH_TOKEN_POLL_MS = 50;
+
+/**
+ * Load the auth token, waiting briefly when the host is already listening: it
+ * binds its socket before it writes the token file, so a call right after the
+ * browser started can arrive in between.
+ */
+async function waitForAuthToken() {
+  let token = loadAuthToken();
+  if (token || !(await probeHostSocket(SOCKET_PATH))) return token;
+  const deadline = Date.now() + AUTH_TOKEN_WAIT_MS;
+  while (!token && Date.now() < deadline) {
+    await sleep(AUTH_TOKEN_POLL_MS);
+    token = loadAuthToken();
+  }
+  return token;
+}
+
 /**
  * Send command to Claudezilla via Unix socket (single attempt)
  * SECURITY: Includes auth token read from host-created file
@@ -588,7 +607,7 @@ async function sendCommandOnce(command, params = {}, options = {}) {
   }
 
   // SECURITY: Load auth token on each command (handles host restarts)
-  const authToken = loadAuthToken();
+  const authToken = await waitForAuthToken();
   if (!authToken) {
     const err = new Error(buildErrorMessage('NO_AUTH_TOKEN', SOCKET_PATH, AUTH_TOKEN_FILE));
     err.code = 'NO_AUTH_TOKEN';
