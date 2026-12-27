@@ -53,7 +53,6 @@ const RECONNECT_CONFIG = {
 };
 let reconnectAttempt = 0;
 let reconnectTimer = null;
-let lastDisconnectReason = null;
 
 // Session tracking - single window, max 12 tabs
 const MAX_TABS = 12;
@@ -633,7 +632,6 @@ function connect() {
       const error = p?.error?.message || 'Unknown disconnect reason';
       console.log('[claudezilla] Disconnected from host:', error);
       port = null;
-      lastDisconnectReason = error;
 
       // Reject all pending requests + cancel their timeout closures so the
       // background page doesn't carry orphaned timers across reconnect cycles.
@@ -657,7 +655,6 @@ function connect() {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    lastDisconnectReason = null;
     console.log('[claudezilla] Connected to native host');
   } catch (error) {
     console.error('[claudezilla] Failed to connect:', error);
