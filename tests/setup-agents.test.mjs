@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { readCodexEntry } from '../setup/codex.mjs';
-import { CODEX_STUB, makeClone, makeSandbox, readJson, write } from './setup-helpers.mjs';
+import { CODEX_STUB, makeClone, makeSandbox, onWindows, readJson, write } from './setup-helpers.mjs';
 
 let box;
 beforeEach(() => { box = makeSandbox({ claude: false }); });
@@ -90,7 +90,7 @@ describe('Codex', () => {
     assert.match(output, /not fully connected: Codex/);
   });
 
-  it('passes the socket folder on Linux, because Codex does not forward it', () => {
+  it('passes the socket folder on Linux, because Codex does not forward it', { skip: onWindows && 'needs a POSIX stub' }, () => {
     box.remove();
     box = makeSandbox({ platform: 'linux', claude: false });
     box.addProgram('codex', CODEX_STUB);
@@ -235,7 +235,7 @@ describe('Mercury', () => {
     const args = process.argv.slice(2);
     if (args[1] === '--help') { console.log('Commands:\\n  add [options] [name]\\n  import [options] <name> <json>\\n  remove [options] <name>'); process.exit(0); }
     appendFileSync(join(process.env.STUB_HOME, 'mercury-calls.log'), JSON.stringify(args) + '\\n');
-    const dir = join(process.env.STUB_HOME, '.quicksilver');
+    const dir = process.env.STUB_PLATFORM === 'win32' ? join(process.env.LOCALAPPDATA, 'Quicksilver') : join(process.env.STUB_HOME, '.quicksilver');
     const file = join(dir, '.mercury.json');
     mkdirSync(dir, { recursive: true });
     const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
@@ -250,7 +250,7 @@ describe('Mercury', () => {
     writeFileSync(file, JSON.stringify(config));
   `;
   const yaml = () => join(box.home, '.mercury/mercury.yaml');
-  const json = () => join(box.home, '.quicksilver/.mercury.json');
+  const json = () => join(onWindows ? join(box.env.LOCALAPPDATA, 'Quicksilver') : join(box.home, '.quicksilver'), '.mercury.json');
 
   it('adds a new server to Mercury Agent with its command', () => {
     box.addProgram('mercury', AGENT_STUB);
