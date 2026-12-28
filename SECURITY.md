@@ -68,6 +68,9 @@ const ALLOWED_COMMANDS = new Set([
   'quitBrowser',
   // Consent automation
   'handleConsent',
+  // File upload: the pieces of the files, then the target element
+  'uploadChunk',
+  'uploadFile',
   // Window mode query
   'getWindowMode',
 ]);
@@ -159,7 +162,7 @@ Monitoring, logging and screenshot files handle sensitive data as follows:
 
 Commands that interact with tab content check ownership when they know the target tab:
 
-- **Commands:** navigate, getContent, click, type, scroll, waitFor, evaluate, getElementInfo, getPageState, getAccessibilitySnapshot, find, pressKey, getConsoleLogs, getNetworkRequests, screenshot, handleConsent
+- **Commands:** navigate, getContent, click, type, uploadFile, scroll, waitFor, evaluate, getElementInfo, getPageState, getAccessibilitySnapshot, find, pressKey, getConsoleLogs, getNetworkRequests, screenshot, handleConsent
 - **Enforcement:** When a `tabId` is passed, the agent ID must match the pool tab's owner or the tab must be unowned (`unknown` bypasses the check). The MCP server passes the agent's current tab automatically once it has one; a call without `tabId` before that uses the window's active tab without a check, except `navigate` and `handleConsent`, which check it. Tabs attached with `firefox_attach_tab` are driven in place without this check.
 - **Error response:** `OWNERSHIP: Cannot <operation> tab X (owned by agent_Y, you are agent_Z)`, with agent IDs cut to 12 characters
 
@@ -223,7 +226,7 @@ What setup changes in your configuration:
 
 - **Firefox:** the native messaging manifest `claudezilla.json`, which allows only the add-on `claudezilla@boot.industries`; on Windows also the registry key `HKCU\Software\Mozilla\NativeMessagingHosts\claudezilla`
 - **Claude Code:** the `claudezilla` MCP server for your user, and existing `claudezilla` entries of single projects; the tool allow-list in `~/.claude/settings.json`; a link to the `claudezilla-browser` skill in `~/.claude/skills`. An unused entry that older installers wrote to `~/.claude/mcp.json` is removed.
-- **Allow-list:** `firefox_evaluate` and `firefox_attach_tab` are not added. Setup replaces `mcp__claudezilla__*`, which older releases wrote, with the tool list. It removes `mcp__claudezilla__firefox_attach_tab` only when no helper was installed before, because then the entry may come from an old installer. Later runs keep it, so it stays if you add it yourself. If the first run used `--target` for another agent, an old entry stays too: check the list if you want Claude Code to ask.
+- **Allow-list:** `firefox_evaluate`, `firefox_attach_tab` and `firefox_upload_file` are not added. Setup replaces `mcp__claudezilla__*`, which older releases wrote, with the tool list. It removes `mcp__claudezilla__firefox_attach_tab` only when no helper was installed before, because then the entry may come from an old installer. Later runs keep it, so it stays if you add it yourself. If the first run used `--target` for another agent, an old entry stays too: check the list if you want Claude Code to ask.
 - **Codex:** the `claudezilla` server in `config.toml`, through `codex mcp add`. If your entry has settings that Codex would drop, setup leaves it alone and prints the new values.
 - **Antigravity:** the `claudezilla` server in `~/.gemini/config/mcp_config.json`, and in the older `~/.gemini/antigravity/mcp_config.json` only if it already has one; a skill link in `~/.gemini/config/skills`
 - **OMP:** the `claudezilla` server in `mcp.json` of the default profile and every named profile
@@ -233,13 +236,26 @@ What setup changes in your configuration:
 - **Hermes Agent:** nothing in its settings. Setup prints the server entry and you add it.
 - **Skill link:** `~/.agents/skills` for Codex, OMP, Pi, Mercury and Hermes Agent
 
-The tool allow-list with its two exceptions is a Claude Code setting. In other agents, their own approval settings decide what runs without a question. `firefox_evaluate` stays off in every agent until you enable it in the popup (§12).
+The tool allow-list with its three exceptions is a Claude Code setting. In other agents, their own approval settings decide what runs without a question. `firefox_evaluate` stays off in every agent until you enable it in the popup (§12).
 
 On Linux, the Codex entry and new entries for Antigravity and Mercury Agent also store the path in `XDG_RUNTIME_DIR`, so that the MCP server finds the socket. When setup changes an entry through a command of the agent (Claude Code, Codex, Mercury), it passes the entry's environment values as arguments, which other programs on the computer may be able to see while the command runs. Do not keep secrets in the environment of the claudezilla entry.
 
 Other settings in these files stay as they are. Setup does not change a JSON file that is not valid, or an entry that uses a web address. `npx -y claudezilla@latest status` checks the installation and changes nothing. `npx -y claudezilla@latest uninstall` removes the helper, these entries and the skill links. It names what you have to remove by hand: the Hermes Agent entry, and the Codex or Mercury Agent entry when their command is missing.
 
 **Why:** The helper can control your browser, so you decide when it changes.
+
+### 15. File Uploads
+
+`firefox_upload_file` gives a page local files. A page that talks an agent into it could ask for any file you can read, so the MCP server, not the agent, decides which files qualify:
+
+- **Directories:** Only files inside the temp directory, the working directory of the MCP server and the directories in `CLAUDEZILLA_UPLOAD_DIRS`. The working directory does not count when it is your home directory or the root of the file system. The variable is read from the server's environment; no tool changes it.
+- **Real paths:** The check runs on the resolved path, so `..` and symlinks do not lead out.
+- **Hidden files:** Files and folders whose name starts with a dot (`.env`, `.ssh`, `.git`) are refused inside an allowed directory.
+- **Limits:** Regular files only, 50 MB and 50 files per call.
+- **Approval:** Not pre-approved in Claude Code. Other agents follow their own approval settings.
+- **What the page and the logs get:** The page gets the file name, never the path. Pieces that no command picks up are dropped after 60 seconds, and an upload can be used only by the agent that sent it.
+
+**Why:** The MCP server runs outside of the agent's own file permissions, so an agent that may not read a file could otherwise send it to a website.
 
 ## Prompt Injection Mitigation
 
