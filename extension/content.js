@@ -1833,6 +1833,103 @@ async function type(params) {
   };
 }
 
+function isFileInput(element) {
+  return element?.tagName === 'INPUT' && element.type === 'file';
+}
+
+/**
+ * Put files into a file input, or drop them on any other element
+ * @param {object} params - Parameters
+ * @param {string} params.ref - Element ref (preferred over selector)
+ * @param {string} params.selector - CSS selector
+ * @param {File[]} params.files - Files from the background script
+ * @returns {Promise<object>} Result
+ */
+async function uploadFile(params) {
+  const { selector, files, autoWait = true, waitTimeout = RETRY_CONFIG.autoWaitTimeout } = params;
+
+  // ref resolves immediately; a selector auto-waits for the element
+  const found = await resolveElement(params, { autoWait, timeout: waitTimeout });
+  if (!found) {
+    throw buildElementNotFoundError(selector, 'upload to');
+  }
+  const element = isFileInput(found.control) ? found.control : found; // a label stands for its input
+
+  // The page may not touch objects of this script's own global: it would see
+  // the files and get "Permission denied" on reading them.
+  const pageFiles = files.map((file) => cloneInto(file, window));
+
+  moveFocusTo(element);
+  const method = isFileInput(element) ? 'input' : 'drop';
+  if (method === 'input') {
+    selectFiles(element, pageFiles);
+  } else {
+    dropFiles(element, pageFiles);
+  }
+
+  return {
+    ...targetOf(params),
+    method,
+    files: files.map(({ name, size, type }) => ({ name, size, type })),
+    // Not enforced, here or by the browser: the page may still refuse the files
+    accept: element.accept || undefined,
+    note: method === 'drop'
+      ? `Pages do not report whether they used a drop: check that this one shows the files. ${describeFileInputs()}`
+      : undefined,
+  };
+}
+
+function describeFileInputs() {
+  const refs = [...document.querySelectorAll('input[type="file"]')].slice(0, 5).map(refFor);
+  return refs.length
+    ? `File inputs on this page: ${refs.join(', ')}.`
+    : 'There is no file input on this page now; some pages add one only after a click in their upload dialog.';
+}
+
+function selectFiles(input, files) {
+  if (input.disabled) throw new Error('The file input is disabled');
+  if (files.length > 1 && !input.multiple) {
+    throw new Error(`The file input takes one file, got ${files.length}`);
+  }
+  const transfer = new DataTransfer();
+  for (const file of files) transfer.items.add(file);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function dropFiles(element, files) {
+  element.scrollIntoView({ behavior: 'instant', block: 'center' });
+  const rect = element.getBoundingClientRect();
+
+  // Firefox shows a page only the files its own code put into a DataTransfer,
+  // so the DataTransfer and the events have to be the page's objects.
+  const page = window.wrappedJSObject;
+  const transfer = new page.DataTransfer();
+  for (const file of files) transfer.items.add(file.wrappedJSObject);
+  const drag = (type) => {
+    const init = new page.Object();
+    Object.assign(init, {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: Math.round(rect.left + rect.width / 2),
+      clientY: Math.round(rect.top + rect.height / 2),
+      dataTransfer: transfer,
+    });
+    return element.dispatchEvent(new page.DragEvent(type, init));
+  };
+
+  // A drop zone accepts by cancelling dragover; without that, a browser never
+  // sends the drop.
+  drag('dragenter');
+  if (drag('dragover')) {
+    drag('dragleave');
+    throw new Error(`The element is not a file input and does not accept dropped files. ${describeFileInputs()}`);
+  }
+  drag('drop');
+}
+
 /**
  * Get structured page state (fast alternative to screenshots)
  * @param {object} params - Parameters
@@ -2827,6 +2924,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'type':
           result = await type(params);
+          break;
+
+        case 'uploadFile':
+          result = await uploadFile(params);
           break;
 
         case 'getConsoleLogs':

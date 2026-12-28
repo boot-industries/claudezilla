@@ -54,7 +54,7 @@ Setup then names the old clone and what still uses it, for example the [focus-lo
 
 - Copies the helper to `~/.claudezilla/helper` (Windows: `%LOCALAPPDATA%\claudezilla\helper`)
 - Tells Firefox where the helper is (macOS: `~/Library/Application Support/Mozilla/NativeMessagingHosts/claudezilla.json`; Linux: `~/.mozilla/native-messaging-hosts/claudezilla.json`; Windows: `%APPDATA%\claudezilla\claudezilla.json` and a registry key for your user)
-- **Claude Code:** registers the MCP server for all projects, allows the Claudezilla tools in `~/.claude/settings.json` (except `firefox_evaluate` and `firefox_attach_tab`, see below), and links the `claudezilla-browser` skill into `~/.claude/skills`
+- **Claude Code:** registers the MCP server for all projects, allows the Claudezilla tools in `~/.claude/settings.json` (except `firefox_evaluate`, `firefox_attach_tab` and `firefox_upload_file`, see below), and links the `claudezilla-browser` skill into `~/.claude/skills`
 - **Codex:** registers the MCP server with `codex mcp add` (in `~/.codex/config.toml`)
 - **Antigravity:** registers the MCP server in `~/.gemini/config/mcp_config.json`
 - **OMP:** registers the MCP server in the default profile (`~/.omp/agent/mcp.json`) and every named profile (`~/.omp/profiles/*/agent/mcp.json`)
@@ -80,7 +80,7 @@ npx -y claudezilla@latest uninstall   # remove the helper and its registrations
 
 ### Tools that Claude Code asks about
 
-`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle. `firefox_attach_tab` is not in the allow-list either, so Claude Code asks before an agent drives one of your own tabs. To skip that question, add `"mcp__claudezilla__firefox_attach_tab"` after your first setup. The first setup removes the entry, because older installers wrote it; later runs keep it. If your first setup used `--target` for another agent, an old entry stays: remove it yourself if you want the question.
+`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle. `firefox_attach_tab` is not in the allow-list either, so Claude Code asks before an agent drives one of your own tabs. To skip that question, add `"mcp__claudezilla__firefox_attach_tab"` after your first setup. The first setup removes the entry, because older installers wrote it; later runs keep it. If your first setup used `--target` for another agent, an old entry stays: remove it yourself if you want the question. `firefox_upload_file` is not in the allow-list, so Claude Code asks before a page gets one of your files; add `"mcp__claudezilla__firefox_upload_file"` to skip that question.
 
 ## Environment Variables
 
@@ -93,6 +93,7 @@ npx -y claudezilla@latest uninstall   # remove the helper and its registrations
 | `CLAUDEZILLA_AUTOSTART_LAUNCH_TIMEOUT_MS` | all platforms | How long the start command itself may run (default `20000`). |
 | `CLAUDEZILLA_TOOL_MODE` | MCP server | `lazy` lists only the `firefox_activate` gateway until a category is activated (same as `--tools lazy`). The default lists every tool; `--tools all` overrides the variable. |
 | `CLAUDEZILLA_SCREENSHOT_FILES` | MCP server | `1` also writes each screenshot taken without an explicit `savePath` to `claudezilla-screenshots/` in the OS temp directory (newest 50 kept) and returns its `savedPath`, for harnesses that cannot show inline images. With `savePath`, only that file is written. |
+| `CLAUDEZILLA_UPLOAD_DIRS` | MCP server | More directories that `firefox_upload_file` may take files from, separated by `:` (Windows: `;`); `~` stands for your home directory. Always allowed: the temp directory and the working directory, unless that is your home directory or the root of the file system. |
 | `CLAUDEZILLA_AGENT_TIMEOUT_MS` | MCP server | Close this agent's pool tabs after this long without a tool call (default `600000`, 10 minutes; `0` disables). |
 | `CLAUDEZILLA_ALLOW_QUIT` | all platforms | Allows the `quitBrowser` command, which closes every window of the browser the host runs in. Set it only in the environment of a browser that exists for agents (for example the profile started by `CLAUDEZILLA_AUTOSTART_CMD` or a systemd unit), never for your own browser. |
 
@@ -179,7 +180,7 @@ Claude, get all the links on this page
 
 ## Available Tools
 
-All 35 tools are listed by default.
+All 36 tools are listed by default.
 
 ### Browser Control
 - `firefox_create_window` — Open a URL in a new tab in the shared 12-tab pool (the tab becomes your current tab)
@@ -187,6 +188,7 @@ All 35 tools are listed by default.
 - `firefox_get_content` — Read visible page text or one element's text (20K chars per call, `offset` paging)
 - `firefox_click` — Click an element by `ref` (from a snapshot or `firefox_find`) or CSS selector
 - `firefox_type` — Type into an input field or rich-text editor by `ref` or selector
+- `firefox_upload_file` — Select local files in a file input, or drop them on a drop zone (50 MB per call, only from allowed directories, see `CLAUDEZILLA_UPLOAD_DIRS`; not pre-approved: Claude Code asks first)
 - `firefox_press_key` — Synthetic keyboard events: page key handlers run, browser default actions do not (Enter does not submit a form)
 - `firefox_screenshot` — Capture the viewport or a `region`, sized for vision models (`maxEdge`, default 1568 px); supports annotated mode. Set `CLAUDEZILLA_SCREENSHOT_FILES=1` for harnesses that cannot show inline images: each screenshot without an explicit `savePath` is also saved under the temp directory and its `savedPath` is returned.
 - `firefox_get_tabs` / `firefox_close_tab` — Manage tabs

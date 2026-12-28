@@ -36,6 +36,10 @@ Claudezilla drives the user's real Firefox: open tabs, navigate, read pages, cli
    firefox_press_key {"ref": "ref_a1b2_4", "key": "Escape"}
    ```
    Key events are synthetic: page key handlers run, but Enter does not submit a form and Tab does not move focus. Click the submit button instead.
+   For attachments use `firefox_upload_file` with the file input or drop zone. Do not click the upload button first: the file picker it opens cannot be driven. File inputs are often hidden, so try the selector `input[type=file]`. Then check that the page shows the files.
+   ```json
+   firefox_upload_file {"selector": "input[type=file]", "paths": ["report.pdf"]}
+   ```
 5. **Read long text.** `firefox_get_content` returns the visible text (default 20,000 chars) after a one-line JSON header. When the header says `truncated`, call again with its `nextOffset`.
    ```json
    firefox_get_content {"ref": "ref_a1b2_12"}

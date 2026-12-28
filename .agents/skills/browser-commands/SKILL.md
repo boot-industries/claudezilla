@@ -35,6 +35,8 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 | getContent | Visible page text (`ref`/selector scope, 20K chars per call, `offset` paging, HTML opt-in) |
 | click | Click element by `ref` or selector |
 | type | Type text by `ref` or selector (React/Angular compatible); rich text in `contenteditable` editors, with an optional `html` rebuilt from an element allow-list |
+| uploadChunk | One base64 piece (512 KB raw) of a file for `uploadFile`; sent by the MCP server, because a host-to-extension message holds at most 1 MB |
+| uploadFile | Select the files in a file input (or the input of a label), or drop them on any other element that accepts a drop. Files are cloned into the page (`cloneInto`), and a drop uses the page's own `DataTransfer`: otherwise Firefox hides the files from the page |
 | pressKey | Dispatch synthetic keyboard events: page handlers run, browser default actions do not (Enter does not submit a form) |
 | scroll | Scroll to element/position (instant by default) |
 | waitFor | Wait for element, text or URL pattern |

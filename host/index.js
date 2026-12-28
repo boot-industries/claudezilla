@@ -106,6 +106,9 @@ const ALLOWED_COMMANDS = new Set([
   'quitBrowser',
   // Consent automation
   'handleConsent',
+  // File upload: the pieces of the files, then the target element
+  'uploadChunk',
+  'uploadFile',
   // Window mode query
   'getWindowMode',
 ]);

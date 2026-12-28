@@ -13,7 +13,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import {
   readFileSync, existsSync, statSync, realpathSync, openSync, writeSync, closeSync,
   mkdirSync, lstatSync, chmodSync, readdirSync, unlinkSync, constants,
@@ -26,6 +26,7 @@ import { createAgentReaper, resolveAgentTimeout } from './agent-reaper.js';
 import { domainAllowed } from './domain-allowlist.js';
 import { helperNotice } from './helper-version.js';
 import { createAutostart, probeHostSocket, withAutostartDetail } from './autostart.js';
+import { readUploadFiles, uploadChunks } from './upload-files.js';
 
 // Single source of truth for the MCP server version. Reading from
 // package.json at module load keeps the version response in sync with the
@@ -706,6 +707,35 @@ async function sendCommand(command, params = {}, options = {}) {
   throw lastError;
 }
 
+// An add-on or native host from before firefox_upload_file: Firefox keeps the
+// old host running until it restarts.
+const UPLOAD_UNSUPPORTED = /^(Unknown command|Command not allowed): upload/;
+
+/**
+ * Read local files and hand them to the extension piece by piece.
+ * @param {string[]} paths
+ * @returns {Promise<object>} What the uploadFile command needs to find them
+ */
+async function sendUploadFiles(paths) {
+  const files = readUploadFiles(paths);
+  const uploadId = randomUUID();
+  for (const chunk of uploadChunks(files)) {
+    updateAgentHeartbeat(AGENT_ID);
+    const response = await sendCommand('uploadChunk', { agentId: AGENT_ID, uploadId, ...chunk });
+    if (!response.success) throw new Error(describeUploadError(response.error));
+  }
+  return {
+    uploadId,
+    files: files.map(({ name, type, lastModified, bytes }) => ({ name, type, lastModified, size: bytes.length })),
+  };
+}
+
+function describeUploadError(error) {
+  return UPLOAD_UNSUPPORTED.test(error)
+    ? 'The running Claudezilla add-on or native host is too old to receive files. Ask the user to update the add-on and restart Firefox.'
+    : error;
+}
+
 // Tool definitions
 const TOOLS = [
   // ===== CORE BROWSER CONTROL =====
@@ -830,6 +860,33 @@ const TOOLS = [
         },
       },
       required: ['text'],
+    },
+  },
+  {
+    name: 'firefox_upload_file',
+    description: 'Put local files into a page. On a file input (or its label) it selects the files, as the file picker would; on any other element it drops them there, for drop zones. Do not click the upload button first: that opens a file picker you cannot drive. File inputs are often hidden and missing from snapshots, so try selector "input[type=file]". Selecting files is not submitting: check the page afterwards. Works on background tabs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: {
+          type: 'number',
+          description: 'Tab ID (default: your current tab)',
+        },
+        ref: {
+          type: 'string',
+          description: 'Element ref from a snapshot or firefox_find, e.g. "ref_a1b2_12" (preferred over selector)',
+        },
+        selector: {
+          type: 'string',
+          description: 'CSS selector for the file input or drop zone',
+        },
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Files to upload, 50 MB in total. They must be inside the working directory, the temp directory or a directory the user allowed with CLAUDEZILLA_UPLOAD_DIRS. Replaces the files already selected in the input.',
+        },
+      },
+      required: ['paths'],
     },
   },
   {
@@ -1489,6 +1546,7 @@ const TOOL_CATEGORIES = {
   firefox_navigate: 'core',
   firefox_click: 'core',
   firefox_type: 'core',
+  firefox_upload_file: 'core',
   firefox_press_key: 'core',
   firefox_scroll: 'core',
   firefox_screenshot: 'core',
@@ -1595,7 +1653,7 @@ const READ_ONLY_TOOLS = new Set([
 const DESTRUCTIVE_TOOLS = new Set([
   'firefox_close_tab', 'firefox_close_window', 'firefox_grant_tab_space', 'firefox_evaluate',
 ]);
-const OPEN_WORLD_TOOLS = new Set(['firefox_create_window', 'firefox_navigate']);
+const OPEN_WORLD_TOOLS = new Set(['firefox_create_window', 'firefox_navigate', 'firefox_upload_file']);
 
 // Tools Claude Code should load up front rather than defer behind tool search.
 const ALWAYS_LOAD = new Set([
@@ -1651,6 +1709,7 @@ const TOOL_TO_COMMAND = {
   firefox_get_content: 'getContent',
   firefox_click: 'click',
   firefox_type: 'type',
+  firefox_upload_file: 'uploadFile',
   firefox_screenshot: 'screenshot',
   firefox_get_tabs: 'getTabs',
   firefox_list_all_tabs: 'listAllTabs',
@@ -1899,6 +1958,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       'firefox_get_content',
       'firefox_click',
       'firefox_type',
+      'firefox_upload_file',
       'firefox_scroll',
       'firefox_evaluate',
       'firefox_get_element',
@@ -1945,6 +2005,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (currentTabId !== null && commandParams.tabId === undefined && TAB_DEFAULT_TOOLS.has(name)) {
       commandParams.tabId = currentTabId;
       injectedTabId = currentTabId;
+    }
+
+    // The page gets the files, not their paths
+    if (name === 'firefox_upload_file') {
+      delete commandParams.paths;
+      Object.assign(commandParams, await sendUploadFiles(args?.paths));
     }
 
     // Bug 3: Refresh heartbeat before the async wait to prevent orphan timeout during long operations
@@ -2025,7 +2091,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       };
     } else {
       // Format structured errors (like MUTEX_BUSY) with full details
-      let errorText = `Error: ${response.error || 'Unknown error'}`;
+      let errorText = `Error: ${describeUploadError(response.error || 'Unknown error')}`;
       if (response.details?.code === 'MUTEX_BUSY') {
         errorText = `MUTEX_BUSY: Screenshot mutex held by another agent.\n` +
           `  Holder: ${response.details.holder}\n` +

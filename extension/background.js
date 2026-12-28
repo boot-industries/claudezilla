@@ -1059,6 +1059,68 @@ async function getSession(windowId) {
   }
 }
 
+// Files on their way to a page. Native messaging caps a host-to-extension
+// message at 1 MB, so the MCP server sends them in pieces (uploadChunk) and
+// names the target element last (uploadFile).
+const pendingUploads = new Map(); // uploadId -> { agentId, chunks: Map, bytes, timer }
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const UPLOAD_IDLE_MS = 60000;
+
+function dropUpload(uploadId) {
+  clearTimeout(pendingUploads.get(uploadId)?.timer);
+  pendingUploads.delete(uploadId);
+}
+
+/**
+ * Keep one piece of a file. A piece sent twice (the MCP server retries after a
+ * lost connection) replaces itself.
+ */
+function addUploadChunk({ uploadId, agentId, file, index, data }) {
+  if (typeof uploadId !== 'string' || !Number.isInteger(file) || !Number.isInteger(index) || typeof data !== 'string') {
+    throw new Error('Invalid upload piece');
+  }
+  const upload = pendingUploads.get(uploadId) ?? { agentId, chunks: new Map(), bytes: 0, timer: null };
+  if (upload.agentId !== agentId) throw new Error('OWNERSHIP: This upload belongs to another agent');
+
+  const key = `${file}:${index}`;
+  const bytes = Uint8Array.fromBase64(data);
+  upload.bytes += bytes.length - (upload.chunks.get(key)?.length ?? 0);
+  if (upload.bytes > MAX_UPLOAD_BYTES) {
+    dropUpload(uploadId);
+    throw new Error(`Files are too large: the limit is ${MAX_UPLOAD_BYTES / 1024 / 1024} MB per call`);
+  }
+  upload.chunks.set(key, bytes);
+
+  // Whoever sends no more pieces never asks for the files either
+  clearTimeout(upload.timer);
+  upload.timer = setTimeout(() => pendingUploads.delete(uploadId), UPLOAD_IDLE_MS);
+  pendingUploads.set(uploadId, upload);
+  return { received: upload.bytes };
+}
+
+/**
+ * Assemble the files of an upload and forget its pieces.
+ * @param {string} uploadId
+ * @param {string} agentId
+ * @param {{name: string, type: string, lastModified: number, size: number}[]} files
+ * @returns {File[]}
+ */
+function takeUpload(uploadId, agentId, files) {
+  if (!Array.isArray(files) || files.length === 0) throw new Error('files is required');
+  const upload = pendingUploads.get(uploadId);
+  if (upload && upload.agentId !== agentId) throw new Error('OWNERSHIP: This upload belongs to another agent');
+  dropUpload(uploadId);
+  return files.map(({ name, type, lastModified, size }, file) => {
+    const parts = [];
+    for (let part; (part = upload?.chunks.get(`${file}:${parts.length}`)); ) parts.push(part);
+    const assembled = new File(parts, name, { type, lastModified });
+    if (assembled.size !== size) {
+      throw new Error(`Upload incomplete: ${name} has ${assembled.size} of ${size} bytes. Try again.`);
+    }
+    return assembled;
+  });
+}
+
 /**
  * Handle command from CLI (via native host)
  * Executes the command and sends result back to host
@@ -2003,6 +2065,22 @@ async function handleCliCommand(message) {
         const { windowId, tabId: targetTab, agentId, ...typeParams } = params;
         const tabId = await resolveTargetTab(targetTab, windowId, agentId, 'type in');
         const response = await executeInTab(tabId, 'type', typeParams);
+        if (!response.success) {
+          throw new Error(response.error);
+        }
+        result = { tabId, ...response.result };
+        break;
+      }
+
+      case 'uploadChunk':
+        result = addUploadChunk(params);
+        break;
+
+      case 'uploadFile': {
+        const { windowId, tabId: targetTab, agentId, uploadId, files, ...uploadParams } = params;
+        const uploaded = takeUpload(uploadId, agentId, files);
+        const tabId = await resolveTargetTab(targetTab, windowId, agentId, 'upload files in');
+        const response = await executeInTab(tabId, 'uploadFile', { ...uploadParams, files: uploaded });
         if (!response.success) {
           throw new Error(response.error);
         }
