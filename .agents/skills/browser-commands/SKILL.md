@@ -10,14 +10,14 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 |---------|-------------|
 | ping | Test connection |
 | version | Get host version |
-| createWindow | Open URL in shared 12-tab pool (auto-fallback on private mode failure) |
-| navigate | Navigate an owned pool tab or an attached tab to URL; never creates a window |
+| createWindow | Open URL in shared 12-tab pool (auto-fallback on private mode failure). URLs: see Allowed URLs |
+| navigate | Navigate an owned pool tab or an attached tab to URL; never creates a window. URLs: see Allowed URLs |
 | getActiveTab | Selected tab of the current window |
 | closeTab | Close tab by ID |
 | closeWindow | Close the Claudezilla window (refused, with or without an agent ID, only when tabs of two or more different agents are open; an adopted user window keeps the window and closes only the tracked tabs) |
 | getTabs | List tabs with ownership |
 | listAllTabs | List every open tab across windows (sensitive query values in URLs redacted) |
-| attachTab / detachTab | Drive (or release) a user tab in place. Detach is owner-checked; attach is not in the installers' default allow-list |
+| attachTab / detachTab | Drive (or release) a user tab in place. Detach is owner-checked; attach is not in the allow-list that setup writes |
 | getWindows | List windows as `{windowId, private, focused, tabCount}` |
 | resizeWindow | Resize/reposition a window |
 | setViewport | Apply a device viewport preset |
@@ -26,6 +26,8 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 | handleConsent | Dismiss cookie/consent dialogs |
 | goodbye | Agent session ending: close that agent's tabs |
 | quitBrowser | Close every window (clean quit, Claudezilla window last); CLI/supervisor only, opt-in via `CLAUDEZILLA_ALLOW_QUIT` |
+
+**Allowed URLs:** `http:`, `https:` and `about:blank`. Firefox refuses `file:` and every other `about:` page to extensions; the error says so and suggests `http://localhost` for files. An address Firefox refuses without contacting the server (a blocked port, a policy) fails with `LOAD_REFUSED` about 300 ms after the refusal, and the tab stays open on the error page.
 
 ### Page Interaction
 | Command | Description |
@@ -57,8 +59,8 @@ description: Reference for Claudezilla host commands (window, tab, page, devtool
 | Command | Description |
 |---------|-------------|
 | startLoop | Start iterative loop with prompt and max iterations |
-| stopLoop | Stop the active loop |
-| getLoopState | Get current loop state |
+| stopLoop | Stop the active loop (the popup passes the session ID of the loop it shows) |
+| getLoopState | Get current loop state (the popup sends no session ID and gets whichever loop is active) |
 | incrementLoopIteration | Advance the loop (called by the stop hook) |
 
 ### Multi-Agent

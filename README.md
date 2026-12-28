@@ -2,7 +2,7 @@
 
 **Browser automation for Claude Code that runs on Firefox** — for systems where Chrome is unavailable, unwelcome, or policy-prohibited.
 
-[![Version](https://img.shields.io/badge/version-0.7.8-blue.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.9-blue.svg)](./CHANGELOG.md)
 
 A Firefox-native MCP server for Claude Code and other MCP agent harnesses. Navigate, automate, screenshot, and extract data on any system that runs Firefox — no Chrome dependency, no Google infrastructure.
 
@@ -13,49 +13,74 @@ A Firefox-native MCP server for Claude Code and other MCP agent harnesses. Navig
 Anthropic's official browser tool requires Chrome. If you're on a system where Chrome is not available — or not acceptable — Claudezilla gives Claude Code browser automation through Firefox.
 
 - **Linux-native** — Works with the Firefox that ships on Debian, Fedora, RHEL, Ubuntu, and every major distro. No Google repository required.
-- **Zero telemetry** — The automation runs through a local Unix socket (a named pipe on Windows) and sends no page data or commands to any server. No Google account, no Chrome sync, no phone-home. Exceptions, both on extension pages: the welcome and support pages load fonts from Google Fonts, and the support page contacts `api.claudezilla.com` only if you start a donation (see the [privacy policy](https://claudezilla.com/privacy.html)).
+- **Zero telemetry** — The automation runs through a local Unix socket (a named pipe on Windows) and sends no page data or commands to any server. No Google account, no Chrome sync, no phone-home. One exception: the add-on's support page contacts `api.claudezilla.com` if you start a donation (see the [privacy policy](https://claudezilla.com/privacy.html)).
 - **Hardened environments** — Built for Tails, Whonix, Qubes OS, air-gapped networks, and enterprise Linux where package policy prohibits Chrome.
 - **Multi-agent safe** — 12-tab shared pool with 128-bit agent IDs, per-tab owners, and a screenshot mutex. Multiple Claude sessions can share one Firefox (see [SECURITY.md](./SECURITY.md) for exactly what is owner-checked).
 - **Full browser control** — Read pages as compact accessibility snapshots with element refs; click, type, scroll, screenshot, evaluate JS (opt-in), inspect network requests and uncaught page errors.
 
 ## Quick Start
 
-### 1. Install the extension
+### 1. Install the add-on
 
-Install from **[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/claudezilla/)** (Firefox 140+).
+Install from **[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/claudezilla/)** (Firefox 140+). A welcome page opens with the next step.
 
-### 2. Install the native host
+### 2. Run setup
+
+In a terminal, on macOS, Linux or Windows (needs [Node.js](https://nodejs.org) 18.17 or newer):
 
 ```bash
-git clone https://github.com/boot-industries/claudezilla.git
-cd claudezilla
-
-# macOS
-./install/install-macos.sh
-
-# Linux
-./install/install-linux.sh
-
-# Windows (PowerShell)
-.\install\install-windows.ps1
+npx -y claudezilla@latest setup
 ```
 
-The installer automatically:
-- Installs the native messaging host
-- Runs `npm ci` in `mcp/` to install the MCP dependencies from the committed lockfile
-- Registers the MCP server with Claude Code (`claude mcp add --scope user`)
-- Allows the Claudezilla tools in `~/.claude/settings.json` (`firefox_evaluate` and `firefox_attach_tab` are excluded by default — see below; macOS/Linux need `jq` for this step)
-- Links the `claudezilla-browser` Agent Skill into `~/.claude/skills` (macOS/Linux)
+This installs the helper, which links Firefox to your coding agents, and connects every agent it finds: Claude Code, Codex, Antigravity, OMP, Pi (0.99 or newer) and Mercury. For Hermes Agent it prints the settings to add. If an agent could not be connected, setup names it and says what to do.
 
-No manual config required — restart Claude Code and you're ready.
+### 3. Restart your agent sessions
 
-Other agent harnesses (macOS/Linux installers): pass `--target omp|pi|hermes|mercury|all` (default `claude`). `omp` registers the server in the default OMP profile (`~/.omp/agent/mcp.json`) **and every named profile** (`~/.omp/profiles/*/agent/mcp.json`) — OMP resolves MCP servers per profile, so each profile you use needs its own registration; pass `--profile <name>` to limit the install to one. `pi`, `hermes` and `mercury` print the config to add. These configs set `CLAUDEZILLA_SCREENSHOT_FILES=1`, and the skill is linked into `~/.agents/skills` (`~/.mercury/skills` for Mercury, if it exists). The Windows installer configures Claude Code only.
+The welcome page and the popup show "Connected" when Firefox has found the helper. If they do not, restart Firefox.
 
-Run `install/omp-doctor.sh` at any time to check OMP registration per profile and the native messaging manifest (macOS: `~/Library/Application Support/Mozilla/NativeMessagingHosts/claudezilla.json`; Linux: `~/.mozilla/native-messaging-hosts/claudezilla.json`). It changes nothing; `--strict` exits nonzero when something is missing.
+### Update
 
-On Linux, when Firefox is found, the installer also sideloads the extension into a headless Firefox profile (`~/.mozilla/firefox/claudezilla-headless`) and writes `start-browser.sh` plus a `claudezilla-browser` systemd user unit (not enabled). Firefox ESR is recommended there: release Firefox may refuse the unsigned build.
+Run the same command again, then restart Firefox and your agent sessions.
 
-`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle. `firefox_attach_tab` is not in the allow-list either, so Claude Code asks before an agent drives one of your own tabs.
+Setup is never automatic. Firefox updates the add-on, but the helper changes only when you run the command. When the helper is older than the add-on, the popup says so and shows the command, and your agent is told once per session. Claudezilla keeps working until you update.
+
+### If you installed from a clone
+
+Run the same command once. It moves the Firefox registration and your agents to the new helper folder. Where it cannot change an entry safely, it prints the new values and you change them by hand: always for Hermes Agent and for an existing Mercury Agent entry, and for a Codex entry with settings that Codex would drop.
+
+Setup then names the old clone and what still uses it, for example the [focus-loop plugin](./plugin/README.md) linked from it. Keep the folder in that case, or if you work on the code. Setup does not search the `.mcp.json` files of your projects, so check those before you delete it.
+
+### What setup changes
+
+- Copies the helper to `~/.claudezilla/helper` (Windows: `%LOCALAPPDATA%\claudezilla\helper`)
+- Tells Firefox where the helper is (macOS: `~/Library/Application Support/Mozilla/NativeMessagingHosts/claudezilla.json`; Linux: `~/.mozilla/native-messaging-hosts/claudezilla.json`; Windows: `%APPDATA%\claudezilla\claudezilla.json` and a registry key for your user)
+- **Claude Code:** registers the MCP server for all projects, allows the Claudezilla tools in `~/.claude/settings.json` (except `firefox_evaluate` and `firefox_attach_tab`, see below), and links the `claudezilla-browser` skill into `~/.claude/skills`
+- **Codex:** registers the MCP server with `codex mcp add` (in `~/.codex/config.toml`)
+- **Antigravity:** registers the MCP server in `~/.gemini/config/mcp_config.json`
+- **OMP:** registers the MCP server in the default profile (`~/.omp/agent/mcp.json`) and every named profile (`~/.omp/profiles/*/agent/mcp.json`)
+- **Pi:** registers the MCP server in `~/.pi/agent/mcp.json`. Pi older than 0.99 needs an MCP extension; without one, setup reports it as not connected
+- **Mercury CLI:** registers the MCP server with `mercury mcp import`
+- **Mercury Agent:** adds a new entry with `mercury mcp add`, which also restarts Mercury's background service if it is running. If there is an entry already, or no `mercury` command, it prints the settings for `~/.mercury/mercury.yaml`
+- **Hermes Agent:** prints the settings for `~/.hermes/config.yaml`
+
+For agents other than Claude Code, the skill is linked into `~/.agents/skills`; for Antigravity into `~/.gemini/config/skills`, and for Mercury Agent also into `~/.mercury/skills`.
+
+Your own settings for the claudezilla server, such as environment variables, are kept. An entry that uses a web address is not changed. New entries for Antigravity, OMP, Pi, Mercury and Hermes Agent set `CLAUDEZILLA_SCREENSHOT_FILES=1`.
+
+### Other commands
+
+```bash
+npx -y claudezilla@latest status      # check the installation, changes nothing
+npx -y claudezilla@latest uninstall   # remove the helper and its registrations
+```
+
+`uninstall` does not change the Hermes Agent settings. For Codex and Mercury Agent it needs their command. It names every entry that you have to remove by hand.
+
+`setup` and `status` take `--target claude|codex|antigravity|omp|pi|mercury|hermes|all` for one agent or all of them (default: every agent found) and `--profile <name>` for one OMP profile. `status --strict` exits with code 1 when something is missing.
+
+### Tools that Claude Code asks about
+
+`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle. `firefox_attach_tab` is not in the allow-list either, so Claude Code asks before an agent drives one of your own tabs. To skip that question, add `"mcp__claudezilla__firefox_attach_tab"` after your first setup. The first setup removes the entry, because older installers wrote it; later runs keep it. If your first setup used `--target` for another agent, an old entry stays: remove it yourself if you want the question.
 
 ## Environment Variables
 
@@ -76,6 +101,7 @@ On Linux, when Firefox is found, the installer also sideloads the extension into
 - **POSIX only** (macOS/Linux). On Windows the host uses a fixed named pipe (`\\.\pipe\claudezilla`) and a `%LOCALAPPDATA%` token path, so the variable is ignored there.
 - The directory is created with mode `0700` when missing, and an existing directory is tightened to `0700`.
 - **Both processes need the same value.** The native messaging host is launched by Firefox and inherits the *browser's* environment; the MCP server resolves the socket path from *its own* environment at startup. Export the variable before launching Firefox **and** before starting Claude Code.
+- **Codex and Mercury Agent** do not pass the variable on from your shell: add it to the `env` of the claudezilla entry in `~/.codex/config.toml` or `~/.mercury/mercury.yaml`.
 - **Restart the MCP server** after changing it — the path is resolved once at module load.
 - An invalid value (path traversal, null byte) is ignored with a warning and the default location is used.
 
@@ -105,7 +131,7 @@ CLAUDEZILLA_IPC_DIR=/run/user/1000/claudezilla-bg claude
 Stopping the browser cleanly:
 
 - A signal is not a clean quit. Firefox does not shut down on `SIGTERM` (what `systemctl stop` sends by default): the process ends without writing its session store or cache index, and the next start restores stray windows. Closing the last window is the only clean quit.
-- `node host/cli.js quitBrowser` asks the extension to close every window, the Claudezilla window last so it is the one restored next time. The CLI talks to the host over the socket, so give it the same `CLAUDEZILLA_IPC_DIR` as the browser when one is in use.
+- `node ~/.claudezilla/helper/host/cli.js quitBrowser` asks the extension to close every window, the Claudezilla window last so it is the one restored next time. The CLI talks to the host over the socket, so give it the same `CLAUDEZILLA_IPC_DIR` as the browser when one is in use.
 - The host refuses the command unless the **browser's** environment carries `CLAUDEZILLA_ALLOW_QUIT=1`. The host inherits that environment from Firefox, so nothing in the CLI's environment can enable it, and a browser started without the variable cannot be quit this way.
 - No MCP tool exposes the command: it is for the supervisor that started the browser, not for agents.
 
@@ -114,7 +140,7 @@ Stopping the browser cleanly:
 [Service]
 Environment=CLAUDEZILLA_IPC_DIR=%t/claudezilla-bg CLAUDEZILLA_ALLOW_QUIT=1
 ExecStart=/usr/bin/firefox --no-remote --profile %h/profiles/headless
-ExecStop=/usr/bin/node /path/to/claudezilla/host/cli.js quitBrowser
+ExecStop=/usr/bin/node %h/.claudezilla/helper/host/cli.js quitBrowser
 ```
 
 systemd runs `ExecStop` with the unit's environment. `quitBrowser` replies `{quitting: true}` at once and closes the windows after a 200 ms grace (with a 1.5 s pause before the Claudezilla window when other windows are open), so `cli.js` returns before Firefox has exited; once `ExecStop` returns, systemd sends `SIGTERM` to whatever is still running.
@@ -135,7 +161,7 @@ systemd runs `ExecStop` with the unit's environment. `quitBrowser` replies `{qui
 
 Claudezilla is free and open source. You can support its development with a one-time donation or monthly sponsorship:
 
-- Click the **☕ Buy Me a Coffee** button on the welcome page (opened the first time you open the popup while private-window access is off)
+- Click the **☕ Buy Me a Coffee** button on the welcome page (it opens once, after you install the add-on)
 - Or use the **☕ Support this project** link in the extension popup
 - Donations are processed securely through Stripe
 
@@ -203,7 +229,7 @@ All 35 tools are listed by default.
 
 - Firefox 140+
 - Node.js 18.17+
-- [Claude Code CLI](https://claude.com/claude-code) or another MCP client (omp, Pi, Hermes Agent, Mercury)
+- [Claude Code CLI](https://claude.com/claude-code) or another MCP client (Codex, Antigravity, OMP, Pi, Mercury, Hermes Agent)
 
 ## Privacy & Security
 
@@ -212,8 +238,8 @@ Claudezilla is designed with security in mind:
 - **Command whitelist** — Only predefined actions allowed; `firefox_evaluate` runs arbitrary page JavaScript once you enable it in the popup
 - **Local only** — Communication via Unix socket, or a named pipe on Windows (no network exposure)
 - **Tab ownership** — Pool tabs record the agent that created them; close and navigate are owner-checked, and content commands are checked when a `tabId` is passed (the MCP server passes the agent's current tab automatically once it has one). Attached user tabs are owner-checked only for close and detach.
-- **URL validation** — Blocks dangerous schemes (`javascript:`, `data:`)
-- **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The installers run `npm ci` in `mcp/` against the committed `package-lock.json`; pnpm with its lockfile is used for development and CI.
+- **URL validation** — Opens only `http:`, `https:` and `about:blank`. To view local files, serve them over `http://localhost`.
+- **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The npm package has no install scripts and contains its dependencies, taken from the committed `mcp/package-lock.json`; pnpm with its lockfile is used for development and CI.
 
 Works in both regular and private Firefox windows. `firefox_navigate` drives pool tabs it created (owner-checked) or tabs attached with `firefox_attach_tab` (not owner-checked).
 
@@ -230,6 +256,20 @@ The extension uses Firefox's [Native Messaging](https://developer.mozilla.org/en
 ## Contributing
 
 [Issues](https://github.com/boot-industries/claudezilla/issues) and PRs welcome. See [AGENTS.md](./AGENTS.md) for development notes.
+
+To use a source checkout as the helper:
+
+```bash
+git clone https://github.com/boot-industries/claudezilla.git
+cd claudezilla/mcp && npm ci --ignore-scripts && cd ..
+node setup/cli.mjs setup --dev   # or: npm run setup:dev
+```
+
+`--dev` registers the checkout in place, so keep the folder. To load the add-on from source, open `about:debugging` in Firefox and load `extension/manifest.json` as a temporary add-on.
+
+### Linux without a screen
+
+From a clone, run `./install/linux-headless.sh`. It does the steps above, puts the add-on into a headless Firefox profile (`~/.mozilla/firefox/claudezilla-headless`), and writes `start-browser.sh` plus a `claudezilla-browser` systemd user unit (not enabled). It needs `web-ext` or `zip`. Firefox ESR is recommended: release Firefox may refuse the unsigned add-on.
 
 ## License
 

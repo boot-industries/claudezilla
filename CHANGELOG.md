@@ -1,7 +1,66 @@
 # CLZ002 Changelog
 
 **Project:** Claudezilla
-**Current Version:** 0.7.8
+**Current Version:** 0.7.9
+
+## v0.7.9 (2026-12-27)
+
+**One command to install and update, a welcome page after install, and an update notice.**
+
+Firefox updates the add-on by itself. Entries marked *(updated helper)* also need the new helper: run
+`npx -y claudezilla@latest setup`, then restart Firefox and your agent sessions.
+
+### Features
+
+- **One-command setup** — `npx -y claudezilla@latest setup` installs and updates the helper on macOS,
+  Linux and Windows and connects every agent it finds. It needs Node.js 18.17 or newer, but no clone and
+  no `jq` (the focus-loop plugin still needs both). Setup never runs by itself. `status` checks the
+  installation without changing it, and `uninstall` removes it.
+- **More agents set up for you** — setup registers Claudezilla with Codex, Antigravity, Pi (0.99 or
+  newer) and Mercury, as well as Claude Code and OMP. For Hermes Agent it prints the settings to add. If
+  an agent could not be connected, setup names it and says what to do.
+- **Moving from a clone** — run the same command once. It moves the Firefox registration and your agents
+  to the new helper folder and keeps your own settings for the claudezilla server. Where it cannot change
+  an entry safely, it prints the new values. It then names the old clone and what still uses it, such as
+  a linked focus-loop plugin.
+- **All agents on Windows** — setup covers the same agents there. The old Windows installer set up Claude
+  Code only.
+- **Welcome page after install** — it opens once when you install the add-on, shows the setup command
+  with a copy button, and changes to "Connected" when the helper answers.
+- **Popup states** — the popup says whether the helper is connected, out of date, not set up or not
+  reachable, and what to do.
+- **Update notice** *(updated helper)* — when the helper is older than the add-on, the agent is told
+  once per session and can pass the command on to you. `firefox_diagnose` reports it too. The popup
+  notice works with older helpers as well.
+
+### Fixes & Security
+
+- The focus loop section in the popup works: it shows the active loop, and Stop Loop ends that loop.
+  *(updated helper)*
+- The helper answers a request from the add-on that it does not know with an error. It used to stay silent,
+  so the add-on waited until the request timed out. *(updated helper)*
+- An address with a port that Firefox blocks fails at once with `LOAD_REFUSED` and a hint to use another
+  port, instead of waiting for the page.
+- `file:` URLs and `about:` pages other than `about:blank` fail with an error that says why and, for
+  files, how to serve them over `http://localhost`. Firefox does not let extensions open them.
+- The focus glow is hidden while a sticky header, a dialog or another fixed layer covers its element. It
+  used to show on top of the layer.
+- The focus glow is visible on elements inside modal dialogs, popovers and fullscreen elements. It used to
+  be hidden behind them.
+- The extension console no longer prints page content, typed text or other message contents.
+- The add-on's welcome and support pages no longer load fonts from Google.
+- Without a helper, the add-on waits longer between connection attempts, up to 30 s, and keeps trying.
+  It used to try every second.
+
+### Breaking Changes
+
+- The install scripts for macOS, Linux and Windows, the Windows uninstall script and
+  `install/omp-doctor.sh` are removed. Use `setup`, `uninstall` and `status`.
+- The headless Firefox profile for Linux has its own script, `install/linux-headless.sh`, which runs
+  from a clone.
+- The first setup removes `mcp__claudezilla__firefox_attach_tab` from Claude Code's allow-list, also if you
+  added it by hand. Add it again after that to skip the prompt; later updates keep it.
+- Contributors register a checkout with `node setup/cli.mjs setup --dev`.
 
 ## v0.7.8 (2026-12-27)
 

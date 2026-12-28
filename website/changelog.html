@@ -256,12 +256,140 @@
     <!-- Releases -->
     <div class="releases">
 
-      <!-- v0.7.8 -->
+      <!-- v0.7.9 -->
       <div class="release latest">
+        <div class="release-header">
+          <span class="release-version">v0.7.9</span>
+          <span class="release-date">2026-12-27</span>
+          <span class="release-badge">Latest</span>
+        </div>
+        <p class="release-tagline">One command to install and update, a welcome page after install, and an update notice. Entries marked "updated helper" also need <code>npx -y claudezilla@latest setup</code>, then a restart of Firefox and your agent sessions.</p>
+
+        <div class="change-section">
+          <h3>Features</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>One-command setup</strong>
+                <span class="detail"><code>npx -y claudezilla@latest setup</code> installs and updates the helper on macOS, Linux and Windows and connects every agent it finds. It needs Node.js 18.17 or newer, but no clone and no <code>jq</code> (the focus-loop plugin still needs both). Setup never runs by itself. <code>status</code> checks the installation without changing it, and <code>uninstall</code> removes it.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>More agents set up for you</strong>
+                <span class="detail">Setup registers Claudezilla with Codex, Antigravity, Pi (0.99 or newer) and Mercury, as well as Claude Code and OMP. For Hermes Agent it prints the settings to add. If an agent could not be connected, setup names it and says what to do.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>Moving from a clone</strong>
+                <span class="detail">Run the same command once. It moves the Firefox registration and your agents to the new helper folder and keeps your own settings for the claudezilla server. Where it cannot change an entry safely, it prints the new values. It then names the old clone and what still uses it, such as a linked focus-loop plugin.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>All agents on Windows</strong>
+                <span class="detail">Setup covers the same agents there. The old Windows installer set up Claude Code only.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>Welcome page after install</strong>
+                <span class="detail">It opens once when you install the add-on, shows the setup command with a copy button, and changes to "Connected" when the helper answers.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>Popup states</strong>
+                <span class="detail">The popup says whether the helper is connected, out of date, not set up or not reachable, and what to do.</span>
+              </div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-feat">feat</span>
+              <div class="change-text">
+                <strong>Update notice (updated helper)</strong>
+                <span class="detail">When the helper is older than the add-on, the agent is told once per session and can pass the command on to you. <code>firefox_diagnose</code> reports it too. The popup notice works with older helpers as well.</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="change-section">
+          <h3>Fixes &amp; Security</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The focus loop section in the popup works: it shows the active loop, and Stop Loop ends that loop (updated helper).</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The helper answers a request from the add-on that it does not know with an error. It used to stay silent, so the add-on waited until the request timed out (updated helper).</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">An address with a port that Firefox blocks fails at once with <code>LOAD_REFUSED</code> and a hint to use another port, instead of waiting for the page.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text"><code>file:</code> URLs and <code>about:</code> pages other than <code>about:blank</code> fail with an error that says why and, for files, how to serve them over <code>http://localhost</code>. Firefox does not let extensions open them.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The focus glow is hidden while a sticky header, a dialog or another fixed layer covers its element. It used to show on top of the layer.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The focus glow is visible on elements inside modal dialogs, popovers and fullscreen elements. It used to be hidden behind them.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text">The extension console no longer prints page content, typed text or other message contents.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">security</span>
+              <div class="change-text">The add-on's welcome and support pages no longer load fonts from Google.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">Without a helper, the add-on waits longer between connection attempts, up to 30&nbsp;s, and keeps trying. It used to try every second.</div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="change-section">
+          <h3>Breaking Changes</h3>
+          <ul class="change-list">
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text">The install scripts for macOS, Linux and Windows, the Windows uninstall script and <code>install/omp-doctor.sh</code> are removed. Use <code>setup</code>, <code>uninstall</code> and <code>status</code>.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text">The headless Firefox profile for Linux has its own script, <code>install/linux-headless.sh</code>, which runs from a clone.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text">The first setup removes <code>mcp__claudezilla__firefox_attach_tab</code> from Claude Code's allow-list, also if you added it by hand. Add it again after that to skip the prompt; later updates keep it.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-chore">breaking</span>
+              <div class="change-text">Contributors register a checkout with <code>node setup/cli.mjs setup --dev</code>.</div>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- v0.7.8 -->
+      <div class="release">
         <div class="release-header">
           <span class="release-version">v0.7.8</span>
           <span class="release-date">2026-12-27</span>
-          <span class="release-badge">Latest</span>
         </div>
         <p class="release-tagline">Rich-text typing (PR #55), host and tab-pool hardening, per-profile OMP registration</p>
 

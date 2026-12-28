@@ -1,22 +1,7 @@
-// Setup page behaviour (platform tabs, manual-config collapsible, Stripe thank-you).
+// Setup page behaviour (manual-config collapsible, Stripe thank-you).
 // Loaded from extension.html: the site CSP (script-src 'self') blocks inline scripts and handlers.
 // The ?session_id= thank-you only runs if this page is opened with that parameter; the worker's
 // Stripe success_url points at /extension/welcome.html?session_id=, which website/ does not serve.
-
-// Platform tab switching
-document.querySelectorAll('.platform-tab').forEach(tab => {
-  tab.addEventListener('click', () => {
-    const platform = tab.dataset.platform;
-
-    // Update tabs
-    document.querySelectorAll('.platform-tab').forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-
-    // Update content
-    document.querySelectorAll('.platform-content').forEach(c => c.classList.remove('active'));
-    document.querySelector(`.platform-content[data-platform="${platform}"]`).classList.add('active');
-  });
-});
 
 // Collapsible toggle
 document.querySelectorAll('.collapsible-trigger').forEach(trigger => {

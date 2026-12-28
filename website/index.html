@@ -168,7 +168,7 @@
         <div class="feature-card">
           <div class="feature-icon">🔒</div>
           <h3>Zero Telemetry</h3>
-          <p>No telemetry, no Google account, no Chrome sync. Claudezilla's automation sends no page data or commands to any server: it runs through a local Unix socket (a named pipe on Windows). Apart from a donation you start, the only outside requests are Google Fonts on the extension's welcome and support pages (<a href="/privacy.html">details</a>).</p>
+          <p>No telemetry, no Google account, no Chrome sync. Claudezilla's automation sends no page data or commands to any server: it runs through a local Unix socket (a named pipe on Windows). The only outside request is a donation you start on the support page (<a href="/privacy.html">details</a>).</p>
         </div>
         <div class="feature-card">
           <div class="feature-icon">🤝</div>
@@ -260,39 +260,30 @@
     <section class="setup-guide">
       <h2 class="section-title">Get Started in 3 Steps</h2>
       <p class="section-subtitle">
-        Clone, install, connect. You'll be automating Firefox in under 5 minutes.
+        Add-on, one command, restart. You'll be automating Firefox in under 5 minutes.
       </p>
 
       <div class="steps">
         <div class="step">
           <div class="step-number">1</div>
           <div class="step-content">
-            <h3>Clone & Install</h3>
-            <p>Clone the repository and run the install script for your platform.</p>
-            <pre><code>git clone https://github.com/boot-industries/claudezilla.git
-cd claudezilla && ./install/install-macos.sh</code></pre>
+            <h3>Install the Add-on</h3>
+            <p>Get Claudezilla from <a href="https://addons.mozilla.org/firefox/addon/claudezilla/" target="_blank" rel="noopener">Firefox Add-ons</a> (Firefox 140+).</p>
           </div>
         </div>
         <div class="step">
           <div class="step-number">2</div>
           <div class="step-content">
-            <h3>Install the Extension</h3>
-            <p>Get Claudezilla from <a href="https://addons.mozilla.org/firefox/addon/claudezilla/" target="_blank" rel="noopener">Firefox Add-ons</a> (Firefox 140+), or load <code>extension/manifest.json</code> temporarily from <code>about:debugging</code>.</p>
+            <h3>Run One Command</h3>
+            <p>In a terminal on macOS, Linux or Windows. It needs <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a> 18.17 or newer and connects every coding agent it finds.</p>
+            <pre><code>npx -y claudezilla@latest setup</code></pre>
           </div>
         </div>
         <div class="step">
           <div class="step-number">3</div>
           <div class="step-content">
-            <h3>Connect Claude Code</h3>
-            <p>The installer registers Claudezilla with Claude Code (<code>claude mcp add --scope user</code>); restart Claude Code. Other MCP clients use this entry:</p>
-            <pre><code>{
-  "mcpServers": {
-    "claudezilla": {
-      "command": "node",
-      "args": ["/path/to/claudezilla/mcp/server.js"]
-    }
-  }
-}</code></pre>
+            <h3>Restart Your Agent</h3>
+            <p>Restart Claude Code or your other agent sessions, then ask for a screenshot of a page. To update later, run the same command again.</p>
           </div>
         </div>
       </div>
