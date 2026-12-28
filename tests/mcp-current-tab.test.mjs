@@ -39,8 +39,11 @@ function startFakeHost(replies, { withToken = true } = {}) {
 function startClient(env) {
   const child = spawn(process.execPath, [SERVER_JS], {
     env: { ...process.env, ...env },
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  const startedAt = Date.now();
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
   const waiting = new Map();
   let buffer = '';
   child.stdout.on('data', (chunk) => {
@@ -58,7 +61,9 @@ function startClient(env) {
   let nextId = 1;
   const request = (method, params) => new Promise((resolve, reject) => {
     const id = nextId++;
-    const timer = setTimeout(() => reject(new Error(`no response to ${method}`)), 5000);
+    const timer = setTimeout(() => reject(new Error(
+      `no response to ${method} (${Date.now() - startedAt} ms after start, exit code ${child.exitCode}, signal ${child.signalCode}, stderr: ${stderr || 'empty'})`
+    )), 5000);
     waiting.set(id, (message) => { clearTimeout(timer); resolve(message); });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });

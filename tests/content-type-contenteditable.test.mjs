@@ -57,6 +57,7 @@ function createHarness({ execCommandResult = true, contentEditable = true, htmlT
     appendChild() {}, removeChild() {},
     querySelector() { return null; }, querySelectorAll() { return []; },
     addEventListener() {}, removeEventListener() {},
+    setAttribute() {}, removeAttribute() {},
     getBoundingClientRect() { return { width: 0, height: 0, top: 0, left: 0 }; },
     attachShadow() { return { appendChild() {}, querySelector() { return null; }, querySelectorAll() { return []; } }; },
   });

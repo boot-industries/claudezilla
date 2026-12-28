@@ -11,6 +11,15 @@
       overflow: hidden;
     }
 
+    /* The helper notice can make the popup taller than that cap */
+    html.has-notice {
+      overflow-y: auto;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       font-size: 14px;
@@ -59,9 +68,76 @@
       background: #44bb44;
     }
 
+    .status-indicator.outdated {
+      background: #F59E0B;
+    }
+
     .status-text {
       flex: 1;
       font-size: 12px;
+    }
+
+    /* Zero width plus min-width: the text wraps instead of widening the popup */
+    .helper-panel {
+      width: 0;
+      min-width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 6px;
+      padding: 8px 11px;
+      border-radius: 6px;
+      background: #2a2a2a;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .helper-panel p {
+      margin: 0 0 6px 0;
+    }
+
+    .command-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+
+    .command-row code {
+      flex: 1;
+      padding: 5px 7px;
+      border-radius: 4px;
+      background: #000;
+      color: #FCD34D;
+      font-family: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+
+    .command-row button,
+    .helper-panel > button {
+      width: auto;
+      padding: 5px 10px;
+      font-size: 12px;
+      background: #D14D32;
+    }
+
+    .command-row button:hover,
+    .helper-panel > button:hover {
+      background: #b83e28;
+    }
+
+    .helper-panel > button {
+      margin-right: 8px;
+    }
+
+    .helper-panel a {
+      color: #FCD34D;
+    }
+
+    .helper-detail {
+      margin-top: 6px;
+      font-size: 10px;
+      color: #888;
+      overflow-wrap: anywhere;
     }
 
     .section {
@@ -242,6 +318,17 @@
     <span id="statusText" class="status-text">Checking...</span>
   </div>
 
+  <div id="helperPanel" class="helper-panel" hidden>
+    <p id="helperMessage"></p>
+    <div id="commandRow" class="command-row">
+      <code id="setupCommand">npx -y claudezilla@latest setup</code>
+      <button id="copyCommandBtn">Copy</button>
+    </div>
+    <button id="retryBtn">Try again</button>
+    <a href="#" id="setupPageLink">Open the setup page</a>
+    <div id="helperDetail" class="helper-detail"></div>
+  </div>
+
   <div id="permissionStatus" class="info" style="display: block;">
     <div>
       <strong>Private Windows:</strong>
@@ -361,6 +448,7 @@
     <a href="#" id="supportLink" class="support-link">☕ Support this project</a>
   </div>
 
+  <script src="../helper-status.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

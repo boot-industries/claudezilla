@@ -3,6 +3,52 @@
  * First-run onboarding experience
  */
 
+const HELPER_POLL_MS = 2000;
+
+/**
+ * What the page shows for each state checkHelper() in background.js reports
+ */
+const HELPER_VIEWS = {
+  connected: {
+    badge: 'enabled',
+    title: 'Connected',
+    hint: ({ helper }) => `Helper ${helper} is running. If your coding agent was already open, restart it.`,
+    done: true,
+  },
+  outdated: {
+    badge: 'waiting',
+    title: 'Connected, helper out of date',
+    hint: ({ helper, addon }) => `Installed: ${helper ?? 'very old, version unknown'}. Current: ${addon}. Claudezilla keeps working. ` +
+      'To update, run the command above. Then restart Firefox and your coding agent.',
+    done: true,
+  },
+  missing: {
+    badge: 'waiting',
+    title: 'Waiting for the helper',
+    hint: () => 'This changes when the helper connects. If it does not change, restart Firefox.',
+  },
+  lost: {
+    badge: 'waiting',
+    title: 'Waiting for the helper',
+    hint: () => 'Firefox cannot reach the helper. Run the command above. If this does not change, restart Firefox.',
+  },
+};
+
+// Each check also tries to connect, so this notices a finished setup. It stops
+// once the helper answers.
+async function watchHelper() {
+  const status = await requestHelperStatus();
+  const view = HELPER_VIEWS[status.state];
+  document.getElementById('helperStatus').className = `status-badge ${view.badge}`;
+  document.getElementById('helperStatusText').textContent = view.title;
+  document.getElementById('helperHint').textContent = view.hint(status);
+  document.getElementById('helperDetail').textContent = status.state === 'lost' ? status.detail : '';
+  if (!view.done) setTimeout(watchHelper, HELPER_POLL_MS);
+}
+
+enableCopyButton(document.getElementById('copyCommandBtn'), document.getElementById('setupCommand'));
+watchHelper();
+
 // Check permission status on load
 async function checkPermissionStatus() {
   const permissionBadge = document.getElementById('permissionStatus');

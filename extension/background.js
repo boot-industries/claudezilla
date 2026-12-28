@@ -44,9 +44,9 @@ async function isPrivateModeRequired() {
   }
 }
 
-// Auto-reconnect configuration
+// Auto-reconnect configuration. There is no attempt limit: the user may set up
+// the helper hours after the add-on, and a retry at the longest delay is cheap.
 const RECONNECT_CONFIG = {
-  maxAttempts: 10,
   initialDelayMs: 1000,
   maxDelayMs: 30000,
   backoffMultiplier: 1.5,
@@ -301,17 +301,37 @@ const RENDER_WAIT_MS = 500;
 const LOAD_TIMEOUT_MS = 10000;
 // A load wait ends this long before the caller's own timeout, to leave time to answer
 const LOAD_REPLY_MARGIN_MS = 1000;
+// How long a load may still start after Firefox seems to have refused it
+const REFUSED_LOAD_SETTLE_MS = 300;
+
+/**
+ * Error for an address Firefox refused without contacting the server
+ * @param {string} url
+ * @param {number} tabId
+ */
+function refusedLoadMessage(url, tabId) {
+  const { port: urlPort } = new URL(url);
+  const cause = urlPort
+    ? `Firefox blocks some port numbers for safety, and this address uses port ${urlPort}. Run the server on another port, for example 3000 or 8080.`
+    : 'A Firefox policy or security rule blocks this address.';
+  return `LOAD_REFUSED: Firefox refused to open ${redactSensitiveUrl(url)} without contacting the server. ${cause} ` +
+    `Tab ${tabId} is still open and shows the Firefox error page.`;
+}
 
 /**
  * Watch for a page load. Call before starting the navigation; `wait(tabId)`
  * then resolves once that tab has loaded the new page, so the next command
  * finds it. It gives up quietly at `deadline` (a slow page or a download never
- * completes) and at once if the tab is closed.
+ * completes) and at once if the tab is closed. It rejects when Firefox refuses
+ * the address, as it does for a blocked port.
+ * @param {string} url - Address being loaded
  * @param {number} deadline - Epoch ms
  * @returns {{wait: (tabId: number) => Promise<void>, stop: () => void}}
  */
-function watchTabLoad(deadline) {
+function watchTabLoad(url, deadline) {
+  const target = new URL(url).href;
   const loading = new Set();
+  const refused = new Set();
   const done = new Set();
   let waitingFor = null;
   let finish = null;
@@ -324,9 +344,21 @@ function watchTabLoad(deadline) {
   const listener = (tabId, changeInfo, tab) => {
     if (changeInfo.status === 'loading') {
       loading.add(tabId);
-    } else if (changeInfo.status === 'complete' && loading.has(tabId) && tab.url !== 'about:blank') {
-      // Without a `loading` first, this is the end of the page being replaced
-      settle(tabId);
+      refused.delete(tabId);
+    } else if (changeInfo.status !== 'complete') {
+      return;
+    } else if (loading.has(tabId)) {
+      if (tab.url !== 'about:blank') settle(tabId);
+    } else if (changeInfo.url === target) {
+      // Without a `loading` first, `complete` is the end of the page being
+      // replaced, and carries no URL. With the new URL it is the error page of
+      // a load Firefox refused before it started: error pages load in the
+      // background and report only their address. The page being replaced can
+      // also push this URL itself; then the real load starts right after.
+      refused.add(tabId);
+      setTimeout(() => {
+        if (refused.has(tabId)) settle(tabId);
+      }, REFUSED_LOAD_SETTLE_MS);
     }
   };
   browser.tabs.onUpdated.addListener(listener);
@@ -334,12 +366,14 @@ function watchTabLoad(deadline) {
 
   return {
     async wait(tabId) {
-      if (done.has(tabId)) return;
-      waitingFor = tabId;
-      await new Promise((resolve) => {
-        finish = resolve;
-        timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
-      });
+      if (!done.has(tabId)) {
+        waitingFor = tabId;
+        await new Promise((resolve) => {
+          finish = resolve;
+          timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+        });
+      }
+      if (refused.has(tabId)) throw new Error(refusedLoadMessage(url, tabId));
     },
     stop() {
       clearTimeout(timer);
@@ -361,7 +395,7 @@ async function navigateTab(tabId, url, deadline) {
   // A fragment change stays in the same document: nothing loads. Compare parsed
   // URLs, as Firefox does (`http://host#x` is the page `http://host/`).
   const sameDocument = target.includes('#') && target.split('#')[0] === before.split('#')[0];
-  const load = sameDocument || url.startsWith('about:') ? null : watchTabLoad(deadline);
+  const load = sameDocument || url.startsWith('about:') ? null : watchTabLoad(url, deadline);
   try {
     await browser.tabs.update(tabId, { url });
     await load?.wait(tabId);
@@ -393,9 +427,10 @@ const QUIT_SESSION_STORE_SETTLE_MS = 1500;
 const networkRequests = [];
 const MAX_NETWORK_ENTRIES = 200;
 
-// SECURITY: Allowed URL schemes for navigation
-// file: allowed since Claude Code runs locally with full filesystem access
-const ALLOWED_URL_SCHEMES = ['http:', 'https:', 'about:', 'file:'];
+// SECURITY: Allowed URL schemes for navigation. Besides these, only about:blank
+// is allowed: Firefox refuses file: and every other about: page to extensions
+// in tabs.create, tabs.update and windows.create ("Illegal URL").
+const ALLOWED_URL_SCHEMES = ['http:', 'https:'];
 
 // SECURITY: Sensitive query parameter patterns to redact
 const SENSITIVE_PARAMS = ['password', 'passwd', 'pwd', 'token', 'api_key', 'apikey', 'secret', 'auth', 'key', 'credential'];
@@ -428,17 +463,25 @@ const shortAgentId = (id) => (typeof id === 'string' && id.length > 12 ? `${id.s
  * Prevents javascript:, data: injection attacks
  */
 function validateUrlScheme(url) {
-  if (!url || url === 'about:blank') return true;
+  if (!url) return;
+  let parsed;
   try {
-    const parsed = new URL(url);
-    if (!ALLOWED_URL_SCHEMES.includes(parsed.protocol)) {
-      throw new Error(`URL scheme not allowed: ${parsed.protocol}. Allowed: ${ALLOWED_URL_SCHEMES.join(', ')}`);
-    }
-    return true;
+    parsed = new URL(url);
   } catch (e) {
-    if (e.message.includes('URL scheme not allowed')) throw e;
     throw new Error(`Invalid URL: ${e.message}`);
   }
+  if (ALLOWED_URL_SCHEMES.includes(parsed.protocol)) return;
+  if (parsed.protocol === 'file:') {
+    throw new Error(
+      'URL not allowed: Firefox does not let extensions open file: URLs. Serve the folder over http://localhost instead ' +
+      '(for example: python3 -m http.server 8000 --bind 127.0.0.1) and open http://localhost:8000/.'
+    );
+  }
+  if (parsed.protocol === 'about:') {
+    if (parsed.pathname === 'blank') return;
+    throw new Error(`URL not allowed: Firefox does not let extensions open about:${parsed.pathname}. The only about: page they can open is about:blank.`);
+  }
+  throw new Error(`URL scheme not allowed: ${parsed.protocol}. Allowed: ${ALLOWED_URL_SCHEMES.join(', ')} and about:blank`);
 }
 
 /**
@@ -707,12 +750,18 @@ function connect() {
   }
 
   console.log('[claudezilla] Connecting to native host...');
+  const openedAt = Date.now();
 
   try {
+    // Returns a port even when no helper is installed: a failure arrives later,
+    // as a disconnect. Firefox looks the helper up on every call, so a new
+    // setup is found without a restart.
     port = browser.runtime.connectNative(NATIVE_HOST);
 
     port.onMessage.addListener((message) => {
-      console.log('[claudezilla] Received from host:', message);
+      // The helper runs: a later disconnect starts again at the shortest delay
+      reconnectAttempt = 0;
+      if (DEBUG_LOG_HOST_MESSAGES) console.log('[claudezilla] Received from host:', message);
 
       // Check if this is a command from CLI (via host)
       if (message.type === 'command') {
@@ -724,34 +773,25 @@ function connect() {
     });
 
     port.onDisconnect.addListener((p) => {
-      // Firefox passes the port with an error property
-      const error = p?.error?.message || 'Unknown disconnect reason';
+      // Firefox sets no error when the helper process ended on its own
+      const error = p?.error?.message || 'the helper process ended';
       console.log('[claudezilla] Disconnected from host:', error);
       port = null;
 
       // Reject all pending requests + cancel their timeout closures so the
       // background page doesn't carry orphaned timers across reconnect cycles.
       for (const [id, { reject }] of pendingRequests) {
-        reject(new Error('Native host disconnected: ' + error));
+        reject(Object.assign(new Error('Native host disconnected: ' + error), { hostError: error }));
         const timer = pendingRequestTimers.get(id);
         if (timer) clearTimeout(timer);
       }
       pendingRequests.clear();
       pendingRequestTimers.clear();
 
-      // Start auto-reconnect timer (don't reconnect if this was initial connect failure)
-      if (reconnectAttempt === 0) {
-        scheduleReconnect();
-      }
+      // A helper that ran for a while was not a failed attempt
+      if (Date.now() - openedAt > RECONNECT_CONFIG.maxDelayMs) reconnectAttempt = 0;
+      scheduleReconnect();
     });
-
-    // Connection succeeded - reset reconnect state
-    reconnectAttempt = 0;
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    console.log('[claudezilla] Connected to native host');
   } catch (error) {
     console.error('[claudezilla] Failed to connect:', error);
     port = null;
@@ -769,13 +809,6 @@ function scheduleReconnect() {
     return;
   }
 
-  // Check if we've exceeded max attempts
-  if (reconnectAttempt >= RECONNECT_CONFIG.maxAttempts) {
-    console.log(`[claudezilla] Max reconnect attempts (${RECONNECT_CONFIG.maxAttempts}) reached. Click toolbar icon to retry.`);
-    reconnectAttempt = 0; // Reset for manual retry
-    return;
-  }
-
   // Calculate delay with exponential backoff
   const delay = Math.min(
     RECONNECT_CONFIG.initialDelayMs * Math.pow(RECONNECT_CONFIG.backoffMultiplier, reconnectAttempt),
@@ -783,14 +816,11 @@ function scheduleReconnect() {
   );
 
   reconnectAttempt++;
-  console.log(`[claudezilla] Scheduling reconnect attempt ${reconnectAttempt}/${RECONNECT_CONFIG.maxAttempts} in ${Math.round(delay / 1000)}s`);
+  console.log(`[claudezilla] Scheduling reconnect attempt ${reconnectAttempt} in ${Math.round(delay / 1000)}s`);
 
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    if (!port) {
-      console.log(`[claudezilla] Attempting reconnect ${reconnectAttempt}/${RECONNECT_CONFIG.maxAttempts}...`);
-      connect();
-    }
+    if (!port) connect();
   }, delay);
 }
 
@@ -803,9 +833,10 @@ const DEFAULT_TIMEOUT_MS = 150000;
  * Send command to native host
  * @param {string} command - Command name
  * @param {object} params - Command parameters
+ * @param {number} timeoutMs - Longest wait for the response
  * @returns {Promise<object>} Response from host
  */
-function sendToHost(command, params = {}) {
+function sendToHost(command, params = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     if (!port) {
       connect();
@@ -821,10 +852,6 @@ function sendToHost(command, params = {}) {
 
     pendingRequests.set(id, { resolve, reject });
 
-    // Per-operation timeout support (default: 150s)
-    const timeoutMs = (params._timeout && params._timeout >= 5000 && params._timeout <= 300000)
-      ? params._timeout
-      : DEFAULT_TIMEOUT_MS;
     const timer = setTimeout(() => {
       pendingRequestTimers.delete(id);
       if (pendingRequests.has(id)) {
@@ -837,6 +864,60 @@ function sendToHost(command, params = {}) {
     if (DEBUG_LOG_HOST_MESSAGES) console.log('[claudezilla] Sending to host:', message);
     port.postMessage(message);
   });
+}
+
+/**
+ * Numeric comparison of dotted versions: 0.7.10 is newer than 0.7.9
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean} True when `a` is older than `b`
+ */
+function isOlderVersion(a, b) {
+  const [left, right] = [a, b].map((version) => version.split('.').map((part) => parseInt(part, 10) || 0));
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference < 0;
+  }
+  return false;
+}
+
+const HELPER_CHECK_TIMEOUT_MS = 10000;
+let helperCheck = null;
+
+/**
+ * Connect to the helper if needed and report its state for the popup and the
+ * welcome page. Pages that ask at the same time share one check.
+ *
+ * - `missing`: Firefox finds no usable helper registration for this add-on. It
+ *   gives the same error for an absent, broken and forbidden one.
+ * - `lost`: any other failure. Firefox hides the reason from extensions.
+ *
+ * @returns {Promise<{state: 'connected'|'outdated'|'missing'|'lost', addon: string,
+ *   helper?: string|null, node?: string, platform?: string, detail?: string}>}
+ */
+function checkHelper() {
+  helperCheck ??= (async () => {
+    const addon = browser.runtime.getManifest().version;
+    let info = null;
+    try {
+      // The helper answers in order. One that answers the later ping but not
+      // `version` is too old to report its version.
+      sendToHost('version', {}, HELPER_CHECK_TIMEOUT_MS).then((result) => { info = result; }, () => {});
+      await sendToHost('ping', {}, HELPER_CHECK_TIMEOUT_MS);
+    } catch (error) {
+      const detail = error.hostError ?? error.message;
+      return { state: /^No such native application/.test(detail) ? 'missing' : 'lost', addon, detail };
+    }
+    const helper = typeof info?.host === 'string' ? info.host : null;
+    return {
+      state: helper && !isOlderVersion(helper, addon) ? 'connected' : 'outdated',
+      addon,
+      helper,
+      node: info?.node,
+      platform: info?.platform,
+    };
+  })().finally(() => { helperCheck = null; });
+  return helperCheck;
 }
 
 /**
@@ -892,7 +973,7 @@ async function executeInTab(tabId, action, params) {
           throw new Error(`PAGE_LOAD_FAILED: The page failed to load.${tabInfo}\n  Hint: Check if the server is running, or navigate to a different URL.`);
         }
         if (tab.url?.startsWith('about:') || tab.url?.startsWith('chrome:') || tab.url?.startsWith('moz-extension:')) {
-          throw new Error(`RESTRICTED_PAGE: Content scripts cannot run on this page.${tabInfo}\n  Hint: Navigate to an http://, https://, or file:// URL.`);
+          throw new Error(`RESTRICTED_PAGE: Content scripts cannot run on this page.${tabInfo}\n  Hint: Navigate to an http:// or https:// URL.`);
         }
         // Non-HTML responses (JSON, binary, downloads) cannot be scripted
         // Firefox JSON viewer sets title to the URL path (e.g. "httpbin.org/get"), so check URL pattern too
@@ -987,7 +1068,7 @@ async function getSession(windowId) {
 async function handleCliCommand(message) {
   const { id, command, params = {} } = message;
 
-  console.log('[claudezilla] CLI command:', command);
+  console.log('[claudezilla] CLI command:', command, id);
 
   // Adopt a surviving window before any command touches claudezillaWindow
   // (no-op after the first call per background lifetime).
@@ -1151,7 +1232,7 @@ async function handleCliCommand(message) {
         let lockTimer;
         await Promise.race([previousCreate, new Promise((resolve) => { lockTimer = setTimeout(resolve, CREATE_LOCK_TIMEOUT_MS); })]);
         clearTimeout(lockTimer);
-        if (url && !url.startsWith('about:')) pageLoad = watchTabLoad(loadDeadline);
+        if (url && !url.startsWith('about:')) pageLoad = watchTabLoad(url, loadDeadline);
 
         if (claudezillaWindow) {
           // Window exists - verify it's still valid
@@ -2287,7 +2368,9 @@ async function handleCliCommand(message) {
   } catch (error) {
     // Evictions/closes may have mutated state before the throw — persist anyway.
     persistWindowState();
-    console.error('[claudezilla] CLI command error:', error);
+    // The error text can quote the page (title, URL, typed text). The caller gets it below.
+    console.error('[claudezilla] CLI command failed:', command, id);
+    if (DEBUG_LOG_HOST_MESSAGES) console.error(error);
     // Structured errors (like MUTEX_BUSY) pass through with full details
     if (error && error.code) {
       port.postMessage({ id, success: false, error: error.message, details: error });
@@ -2301,20 +2384,24 @@ async function handleCliCommand(message) {
 }
 
 // SECURITY: a content script runs next to untrusted page content, so it may
-// only ask for the popup. The popup itself has no sender.tab.
+// only ask for the popup. The popup has no sender.tab. The welcome page has
+// one, but Firefox reports its own address, which no content script can have.
 const CONTENT_SCRIPT_ACTIONS = new Set(['openPopup']);
-const POPUP_ACTIONS = new Set(['ping', 'version', 'getLoopState', 'stopLoop']);
+const EXTENSION_PAGE_ACTIONS = new Set(['checkHelper', 'getLoopState', 'stopLoop']);
+const EXTENSION_ORIGIN = browser.runtime.getURL('');
 
 /**
- * Handle messages from content scripts or popup
+ * Handle messages from content scripts, the popup and the welcome page
  * Firefox requires returning a Promise for async responses
  */
 browser.runtime.onMessage.addListener((message, sender) => {
   const { action } = message;
 
-  console.log('[claudezilla] Message from', sender.tab ? `tab ${sender.tab.id}` : 'popup', ':', message);
+  const fromExtensionPage = !sender.tab || !!sender.url?.startsWith(EXTENSION_ORIGIN);
 
-  if (!(sender.tab ? CONTENT_SCRIPT_ACTIONS : POPUP_ACTIONS).has(action)) {
+  if (DEBUG_LOG_HOST_MESSAGES) console.log('[claudezilla] Message from', sender.tab ? `tab ${sender.tab.id}` : 'popup', ':', message);
+
+  if (!(fromExtensionPage ? EXTENSION_PAGE_ACTIONS : CONTENT_SCRIPT_ACTIONS).has(action)) {
     return Promise.resolve({ success: false, error: `Action not allowed: ${action}` });
   }
 
@@ -2324,12 +2411,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
       let result;
 
       switch (action) {
-        case 'ping':
-          result = await sendToHost('ping');
-          break;
-
-        case 'version':
-          result = await sendToHost('version');
+        case 'checkHelper':
+          result = await checkHelper();
           break;
 
         // Loop/concentration commands - forward to native host
@@ -2338,7 +2421,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
           break;
 
         case 'stopLoop':
-          result = await sendToHost('stopLoop');
+          result = await sendToHost('stopLoop', { sessionId: message.params?.sessionId });
           break;
 
         case 'openPopup':
@@ -2411,6 +2494,21 @@ browser.tabs.onActivated.addListener((activeInfo) => {
       activeTabId = activeInfo.tabId;
     }
   }
+});
+
+/**
+ * Open the welcome page after the first install. This is the only place that
+ * opens it unasked. Loading a temporary add-on again also reports `install`,
+ * so the stored flag keeps it to one time.
+ */
+browser.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason !== 'install') return;
+  const { welcomePageSeen } = await browser.storage.local.get('welcomePageSeen');
+  if (welcomePageSeen) return;
+  await browser.storage.local.set({ welcomePageSeen: true });
+  const url = browser.runtime.getURL('welcome.html');
+  // Without private-window access there may be no window to add a tab to
+  await browser.tabs.create({ url }).catch(() => browser.windows.create({ url }));
 });
 
 // Connect on startup

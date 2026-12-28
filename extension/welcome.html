@@ -3,7 +3,6 @@
 <head>
   <meta charset="utf-8">
   <title>Welcome to Claudezilla</title>
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <style>
     * {
       margin: 0;
@@ -12,6 +11,8 @@
     }
 
     :root {
+      --font-display: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
       --terracotta: #D14D32;
       --terracotta-dark: #b83e28;
       --terracotta-glow: rgba(209, 77, 50, 0.4);
@@ -24,7 +25,7 @@
     }
 
     body {
-      font-family: 'Space Mono', monospace;
+      font-family: var(--font-mono);
       background: var(--bg-dark);
       color: var(--text-primary);
       min-height: 100vh;
@@ -58,7 +59,7 @@
       z-index: 1;
       max-width: 1200px;
       margin: 0 auto;
-      padding: 60px 32px;
+      padding: 32px;
     }
 
     /* Hero Section */
@@ -67,16 +68,16 @@
       grid-template-columns: 1.2fr 0.35fr 0.45fr;
       gap: 20px;
       align-items: center;
-      margin-bottom: 60px;
+      margin-bottom: 28px;
       position: relative;
     }
 
     .hero-content h1 {
-      font-family: 'Orbitron', sans-serif;
-      font-size: 64px;
+      font-family: var(--font-display);
+      font-size: 48px;
       font-weight: 900;
       line-height: 1;
-      margin-bottom: 16px;
+      margin-bottom: 8px;
       background: linear-gradient(135deg, var(--terracotta) 0%, var(--yellow) 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
@@ -98,10 +99,10 @@
     }
 
     .hero-content .tagline {
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       font-size: 20px;
       color: var(--text-primary);
-      margin-bottom: 32px;
+      margin-bottom: 12px;
       font-weight: 700;
       animation: slideInLeft 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.1s backwards;
     }
@@ -110,13 +111,13 @@
       font-size: 16px;
       line-height: 1.6;
       color: var(--text-secondary);
-      margin-bottom: 40px;
+      margin-bottom: 16px;
       animation: slideInLeft 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.2s backwards;
     }
 
     .hero-visual {
       position: relative;
-      height: 400px;
+      height: 220px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -135,8 +136,8 @@
     }
 
     .monster-logo {
-      width: 280px;
-      height: 280px;
+      width: 200px;
+      height: 200px;
       position: relative;
       filter: drop-shadow(0 0 30px var(--terracotta-glow))
               drop-shadow(0 0 60px rgba(209, 77, 50, 0.3));
@@ -183,6 +184,12 @@
       border: 2px solid #EF4444;
     }
 
+    .status-badge.waiting {
+      background: rgba(252, 211, 77, 0.12);
+      color: var(--yellow);
+      border: 2px solid var(--yellow);
+    }
+
     .status-badge.enabled {
       background: rgba(34, 197, 94, 0.15);
       color: #22C55E;
@@ -208,7 +215,7 @@
     }
 
     .section-title {
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       font-size: 36px;
       font-weight: 700;
       margin-bottom: 16px;
@@ -220,7 +227,7 @@
     .section-subtitle {
       font-size: 18px;
       color: var(--text-secondary);
-      margin-bottom: 48px;
+      margin-bottom: 24px;
       line-height: 1.6;
     }
 
@@ -273,7 +280,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       font-size: 36px;
       font-weight: 900;
       position: relative;
@@ -287,7 +294,7 @@
     }
 
     .step-content h3 {
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       font-size: 24px;
       font-weight: 700;
       margin-bottom: 12px;
@@ -470,7 +477,7 @@
     }
 
     .note strong {
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       color: var(--terracotta);
       display: block;
       margin-bottom: 8px;
@@ -488,10 +495,57 @@
       background: #000;
       padding: 3px 8px;
       border-radius: 4px;
-      font-family: 'Space Mono', monospace;
+      font-family: var(--font-mono);
       font-size: 13px;
       color: var(--yellow);
       border: 1px solid #333;
+    }
+
+    /* Helper setup */
+    .command-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .command-box code {
+      flex: 1 1 320px;
+      padding: 16px 20px;
+      border: 2px solid var(--terracotta);
+      border-radius: 8px;
+      font-size: 18px;
+      overflow-wrap: anywhere;
+    }
+
+    .copy-btn {
+      padding: 16px 28px;
+      border: none;
+      border-radius: 8px;
+      background: var(--terracotta);
+      color: var(--bg-dark);
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      background: #E05A38;
+    }
+
+    .step-content a {
+      color: var(--yellow);
+    }
+
+    .step-content p.helper-hint {
+      margin: 16px 0 0;
+    }
+
+    .step-content p.helper-detail {
+      margin: 8px 0 0;
+      font-size: 12px;
+      overflow-wrap: anywhere;
     }
 
     @media (max-width: 900px) {
@@ -502,16 +556,11 @@
       }
 
       .hero-content h1 {
-        font-size: 48px;
+        font-size: 40px;
       }
 
       .hero-visual {
-        height: 300px;
-      }
-
-      .monster-logo {
-        width: 200px;
-        height: 200px;
+        display: none;
       }
 
       .step {
@@ -540,7 +589,7 @@
       border: none;
       padding: 20px 48px;
       border-radius: 12px;
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       font-size: 18px;
       font-weight: 700;
       text-transform: uppercase;
@@ -629,7 +678,7 @@
     }
 
     .thank-you-modal h2 {
-      font-family: 'Orbitron', sans-serif;
+      font-family: var(--font-display);
       font-size: 32px;
       color: var(--terracotta);
       margin-bottom: 16px;
@@ -656,9 +705,8 @@
         <h1>Claudezilla</h1>
         <p class="tagline">Browser automation awakens</p>
         <p class="description">
-          Give Claude Code full control of Mozilla Firefox with powerful browser automation.
-          Navigate pages, fill forms, extract data, and automate workflows—all through
-          Claude's natural language interface.
+          Let your coding agent use Firefox: open pages, fill in forms, read data and
+          automate workflows.
         </p>
         <div id="permissionStatus" class="status-badge disabled">
           <span class="dot"></span>
@@ -790,6 +838,39 @@
       </div>
     </div>
 
+    <!-- Helper -->
+    <div class="setup-guide">
+      <h2 class="section-title">Connect the Helper</h2>
+      <p class="section-subtitle">
+        Claudezilla needs a small helper on this computer. It links Firefox to your coding
+        agents. One command sets it up for every agent it finds.
+      </p>
+
+      <div class="steps">
+        <!-- Step 1 -->
+        <div class="step">
+          <div class="step-number">1</div>
+          <div class="step-content">
+            <h3>Run One Command</h3>
+            <p>
+              Run this in a terminal. It needs
+              <a href="https://nodejs.org" target="_blank" rel="noopener noreferrer">Node.js</a> 18.17 or newer.
+            </p>
+            <div class="command-box">
+              <code id="setupCommand">npx -y claudezilla@latest setup</code>
+              <button id="copyCommandBtn" class="copy-btn">Copy</button>
+            </div>
+            <div id="helperStatus" class="status-badge waiting" role="status">
+              <span class="dot"></span>
+              <span id="helperStatusText">Waiting for the helper</span>
+            </div>
+            <p id="helperHint" class="helper-hint">This changes when the helper connects. If it does not change, restart Firefox.</p>
+            <p id="helperDetail" class="helper-detail"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Setup Guide -->
     <div class="setup-guide">
       <h2 class="section-title">🔒 Enable Private Window Access</h2>
@@ -799,12 +880,12 @@
       </p>
 
       <div class="steps">
-        <!-- Step 1 -->
+        <!-- Step 2 -->
         <div class="step">
-          <div class="step-number">1</div>
+          <div class="step-number">2</div>
           <div class="step-content">
             <h3>Open Extension Settings</h3>
-            <p>Navigate to Firefox Add-ons manager or click the button below.</p>
+            <p>Open the Firefox menu and choose Add-ons and themes, or type about:addons in the address bar.</p>
             <div class="diagram">
               <div class="browser-chrome">
                 <div class="browser-tabs">
@@ -825,9 +906,9 @@
           </div>
         </div>
 
-        <!-- Step 2 -->
+        <!-- Step 3 -->
         <div class="step">
-          <div class="step-number">2</div>
+          <div class="step-number">3</div>
           <div class="step-content">
             <h3>Find Claudezilla Extension</h3>
             <p>Locate "Claudezilla" in your installed extensions list.</p>
@@ -867,9 +948,9 @@
           </div>
         </div>
 
-        <!-- Step 3 -->
+        <!-- Step 4 -->
         <div class="step">
-          <div class="step-number">3</div>
+          <div class="step-number">4</div>
           <div class="step-content">
             <h3>Enable Private Window Permission</h3>
             <p>Click on Claudezilla details, then toggle "Run in Private Windows" to ON.</p>
@@ -931,6 +1012,7 @@
     </div>
   </div>
 
+  <script src="helper-status.js"></script>
   <script src="welcome.js"></script>
 </body>
 </html>
