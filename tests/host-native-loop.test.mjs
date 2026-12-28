@@ -79,6 +79,44 @@ describe('host native messaging loop', { skip: process.platform === 'win32', tim
     assert.equal(reply.result.pong, true);
   }
 
+  async function askFromPopup(id, command, params) {
+    host.stdin.write(frame(JSON.stringify({ id, command, params })));
+    const reply = await nextFrame();
+    assert.equal(reply.id, id);
+    return reply;
+  }
+
+  it('shows the popup the running loop of any session and stops only that one', async () => {
+    const authToken = readFileSync(join(dir, 'claudezilla-auth.token'), 'utf8').trim();
+    const fromAgent = async (command, params) => {
+      const socket = createConnection(join(dir, 'claudezilla.sock'));
+      await once(socket, 'connect');
+      const answer = once(socket, 'data');
+      socket.write(JSON.stringify({ command, params, authToken }) + '\n');
+      const [data] = await answer;
+      socket.destroy();
+      return JSON.parse(data.toString('utf-8')).result;
+    };
+    assert.equal((await askFromPopup('l0', 'getLoopState', {})).result.active, false);
+    await fromAgent('startLoop', { prompt: 'first', sessionId: 'agent-1' });
+    await fromAgent('startLoop', { prompt: 'second', sessionId: 'agent-2' });
+
+    const shown = (await askFromPopup('l1', 'getLoopState', {})).result;
+    assert.equal(shown.prompt, 'first');
+    await askFromPopup('l2', 'stopLoop', { sessionId: shown.sessionId });
+    assert.equal((await fromAgent('getLoopState', { sessionId: 'agent-1' })).active, false);
+    assert.equal((await fromAgent('getLoopState', { sessionId: 'agent-2' })).active, true);
+    assert.equal((await askFromPopup('l3', 'getLoopState', {})).result.prompt, 'second');
+    // Add-ons up to 0.7.8 send no session ID.
+    await askFromPopup('l4', 'stopLoop', {});
+    assert.equal((await fromAgent('getLoopState', { sessionId: 'agent-2' })).active, false);
+  });
+
+  it('answers an unknown extension request instead of leaving it waiting', async () => {
+    const reply = await askFromPopup('u1', 'noSuchCommand');
+    assert.equal(reply.success, false);
+  });
+
   it('keeps running after a malformed frame', async () => {
     host.stdin.write(frame('not json'));
     await assertHostAnswersPing('p1');

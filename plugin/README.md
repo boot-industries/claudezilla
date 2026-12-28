@@ -25,7 +25,9 @@ The plugin is bundled with Claudezilla. To install:
 ln -s "$(pwd)/plugin" ~/.claude/plugins/claudezilla-loop
 ```
 
-No release currently publishes the plugin as a zip archive, so install it from a clone as above.
+`npx -y claudezilla@latest setup` installs the helper and the `claudezilla-browser` skill, but not this
+plugin. No release publishes the plugin as a zip archive, so install it from a clone as above and keep
+the clone: the link points into it.
 
 The plugin manifest (`.claude-plugin/plugin.json`) declares the
 `name`, `version`, `homepage`, `bugs`, and `license` fields that Claude Code
@@ -73,7 +75,7 @@ Loop State: { active, iteration, prompt, ... }
 - `hooks/hooks.json` - Hook registration
 - `hooks/stop-hook.sh` - Stop hook script
 - `commands/` - `/focus`, `/cancel-focus` and `/help` slash commands
-- `skills/claudezilla-browser/SKILL.md` - Portable Agent Skill for driving Firefox through the Claudezilla MCP tools (the installers link it into the harness skills directories)
+- `skills/claudezilla-browser/SKILL.md` - Portable Agent Skill for driving Firefox through the Claudezilla MCP tools (`claudezilla setup` links it into the skills folders of your agents)
 
 ## Safety
 

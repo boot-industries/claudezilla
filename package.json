@@ -1,15 +1,15 @@
 {
   "name": "claudezilla",
-  "version": "0.7.8",
+  "version": "0.7.9",
   "description": "Firefox extension for Claude Code browser automation",
   "private": true,
   "scripts": {
     "build:ext": "web-ext build --source-dir=extension --artifacts-dir=web-ext-artifacts --overwrite-dest",
+    "build:package": "node scripts/build-package.mjs",
     "lint:ext": "web-ext lint --source-dir=extension",
     "install:host": "cd host && npm install",
-    "install:macos": "./install/install-macos.sh",
-    "test": "node --test",
-    "test:install": "echo 'Run: npm run install:macos && load extension in about:debugging'"
+    "setup:dev": "node setup/cli.mjs setup --dev",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",

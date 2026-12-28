@@ -14,11 +14,19 @@ const compressImagesCheckbox = document.getElementById('compressImages');
 const allowEvaluateCheckbox = document.getElementById('allowEvaluate');
 const adoptCurrentWindowCheckbox = document.getElementById('adoptCurrentWindow');
 
+// Helper notice elements
+const helperPanel = document.getElementById('helperPanel');
+const helperMessage = document.getElementById('helperMessage');
+const commandRow = document.getElementById('commandRow');
+const retryBtn = document.getElementById('retryBtn');
+const helperDetail = document.getElementById('helperDetail');
+
 // Loop elements
 const loopSection = document.getElementById('loopSection');
 const loopIterationText = document.getElementById('loopIterationText');
 const loopPromptPreview = document.getElementById('loopPromptPreview');
 const stopLoopBtn = document.getElementById('stopLoopBtn');
+let shownLoopSession; // Session of the loop on screen: the one Stop Loop ends
 
 // Auto-loop detection elements (v0.5.0)
 const enableAutoDetectCheckbox = document.getElementById('enableAutoDetect');
@@ -129,13 +137,58 @@ async function saveAutoLoopSettings() {
   }
 }
 
-function setStatus(connected, text) {
-  if (connected) {
-    statusIndicator.classList.add('connected');
+/**
+ * What the popup shows for each state checkHelper() in background.js reports.
+ * A view with a message shows the notice panel.
+ */
+const HELPER_VIEWS = {
+  connected: {
+    title: 'Connected',
+    indicator: 'connected',
+  },
+  outdated: {
+    title: 'Connected, helper out of date',
+    indicator: 'outdated',
+    message: ({ helper, addon }) => `Installed: ${helper ?? 'very old, version unknown'}. Current: ${addon}. ` +
+      'Claudezilla keeps working. To update, run this in a terminal. Then restart Firefox and your coding agent.',
+    command: true,
+  },
+  missing: {
+    title: 'Helper not set up',
+    message: () => 'Claudezilla needs a small helper on this computer. Run this in a terminal (it needs Node.js), then open this popup again.',
+    command: true,
+  },
+  lost: {
+    title: 'No connection to the helper',
+    message: () => 'Try again. If that does not help, restart Firefox or run the setup command again. It is on the setup page.',
+    retry: true,
+  },
+};
+
+let helperConnected = false;
+
+function showHelperStatus(status) {
+  const view = HELPER_VIEWS[status.state];
+  helperConnected = Boolean(view.indicator);
+  statusIndicator.className = `status-indicator ${view.indicator ?? ''}`;
+  statusText.textContent = view.title;
+
+  helperPanel.hidden = !view.message;
+  document.documentElement.classList.toggle('has-notice', !helperPanel.hidden);
+  helperMessage.textContent = view.message?.(status) ?? '';
+  commandRow.hidden = !view.command;
+  retryBtn.hidden = !view.retry;
+  helperDetail.textContent = view.retry ? status.detail : '';
+
+  if (helperConnected) {
+    setInfo({
+      'Helper': status.helper ?? 'unknown version',
+      'Node.js': status.node ?? 'unknown',
+      'Platform': status.platform ?? 'unknown',
+    });
   } else {
-    statusIndicator.classList.remove('connected');
+    infoDiv.style.display = 'none';
   }
-  statusText.textContent = text;
 }
 
 function setInfo(info) {
@@ -176,28 +229,8 @@ async function sendMessage(action, params = {}) {
 }
 
 async function testConnection() {
-  hideError();
-  setStatus(false, 'Connecting...');
-
-  try {
-    const result = await sendMessage('ping');
-    setStatus(true, 'Connected');
-    setInfo({
-      'Host Response': result.pong ? 'OK' : 'Unknown',
-      'Timestamp': new Date(result.timestamp).toLocaleTimeString(),
-    });
-
-    // Get version info
-    const version = await sendMessage('version');
-    setInfo({
-      'Host Version': version.host,
-      'Node.js': version.node,
-      'Platform': version.platform,
-    });
-  } catch (error) {
-    setStatus(false, 'Disconnected');
-    showError('Native host disconnected: ' + (error.message || 'Unknown reason'));
-  }
+  statusText.textContent = 'Connecting...';
+  showHelperStatus(await requestHelperStatus());
 }
 
 // Check permission status
@@ -218,31 +251,21 @@ async function checkPermissionStatus() {
   }
 }
 
-// Check if this is first run and show welcome page
-async function checkFirstRun() {
-  try {
-    const stored = await browser.storage.local.get('welcomePageSeen');
-    const hasPermission = await browser.extension.isAllowedIncognitoAccess();
-
-    // Show welcome page if not seen AND permission not enabled
-    if (!stored.welcomePageSeen && !hasPermission) {
-      browser.tabs.create({ url: browser.runtime.getURL('welcome.html') });
-      await browser.storage.local.set({ welcomePageSeen: true });
-    }
-  } catch (e) {
-    console.log('[claudezilla] Could not check first run:', e);
-  }
-}
+let loopCheckRunning = false;
 
 /**
- * Check and display loop status
+ * Check and display loop status. Never connects by itself, and waits for the
+ * previous answer: polling must not pile up requests on a silent helper.
  */
 async function checkLoopStatus() {
+  if (!helperConnected || loopCheckRunning) return;
+  loopCheckRunning = true;
   try {
     const result = await sendMessage('getLoopState');
 
     if (result && result.active) {
       loopSection.style.display = 'block';
+      shownLoopSession = result.sessionId;
 
       // Update iteration text
       if (result.maxIterations > 0) {
@@ -262,6 +285,8 @@ async function checkLoopStatus() {
   } catch (e) {
     // Loop status check failed - hide section
     loopSection.style.display = 'none';
+  } finally {
+    loopCheckRunning = false;
   }
 }
 
@@ -269,11 +294,12 @@ async function checkLoopStatus() {
  * Stop the active loop
  */
 async function stopLoop() {
+  hideError();
   try {
     stopLoopBtn.disabled = true;
     stopLoopBtn.textContent = 'Stopping...';
 
-    await sendMessage('stopLoop');
+    await sendMessage('stopLoop', { sessionId: shownLoopSession });
 
     loopSection.style.display = 'none';
   } catch (e) {
@@ -304,8 +330,17 @@ async function init() {
     });
   }
 
-  // Check for first run
-  await checkFirstRun();
+  enableCopyButton(document.getElementById('copyCommandBtn'), document.getElementById('setupCommand'));
+  retryBtn.addEventListener('click', testConnection);
+  document.getElementById('setupPageLink').addEventListener('click', async (e) => {
+    e.preventDefault();
+    await browser.tabs.create({ url: browser.runtime.getURL('welcome.html') });
+    window.close();
+  });
+  stopLoopBtn.addEventListener('click', stopLoop);
+
+  // Connects, or reconnects at once when setup has just run
+  testConnection().then(checkLoopStatus);
 
   // Load settings
   await loadSettings();
@@ -330,17 +365,6 @@ async function init() {
 
   // Check permission status
   await checkPermissionStatus();
-
-  // Test connection on popup open
-  testConnection();
-
-  // Check loop status
-  await checkLoopStatus();
-
-  // Stop loop button
-  if (stopLoopBtn) {
-    stopLoopBtn.addEventListener('click', stopLoop);
-  }
 
   // Periodically refresh loop status while popup is open. Clear on unload
   // even though the document is going away anyway, so the timer doesn't try

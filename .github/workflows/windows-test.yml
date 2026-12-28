@@ -1,8 +1,9 @@
 name: Windows Test
 
 on:
+  pull_request:
   push:
-    branches: [feature/windows-support-v0.5.5]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -105,90 +106,6 @@ jobs:
           });
           "
 
-      - name: Test PowerShell installer syntax
-        shell: pwsh
-        run: |
-          Write-Host "=== PowerShell Syntax Check ==="
-
-          # Parse installer without executing
-          $installerPath = "install/install-windows.ps1"
-          $uninstallerPath = "install/uninstall-windows.ps1"
-
-          # Declare variables for parser output
-          $tokens = $null
-          $errors = $null
-
-          $null = [System.Management.Automation.Language.Parser]::ParseFile(
-            $installerPath,
-            [ref]$tokens,
-            [ref]$errors
-          )
-          if ($errors.Count -gt 0) {
-            Write-Host "Installer syntax errors:"
-            $errors | ForEach-Object { Write-Host $_ }
-            exit 1
-          }
-          Write-Host "Installer syntax: PASS"
-
-          $errors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile(
-            $uninstallerPath,
-            [ref]$tokens,
-            [ref]$errors
-          )
-          if ($errors.Count -gt 0) {
-            Write-Host "Uninstaller syntax errors:"
-            $errors | ForEach-Object { Write-Host $_ }
-            exit 1
-          }
-          Write-Host "Uninstaller syntax: PASS"
-
-          Write-Host ""
-          Write-Host "=== Test-SafePath Function ==="
-
-          # Source the installer to get the function
-          . ./install/install-windows.ps1 -ErrorAction SilentlyContinue 2>$null
-
-          # The sourcing will fail (no Node), but we can define the function manually
-          function Test-SafePath {
-              param([string]$Path, [string]$Context)
-              if ([string]::IsNullOrWhiteSpace($Path)) { throw "$Context is empty" }
-              if ($Path -match '\.\.') { throw "$Context contains path traversal" }
-              if ($Path -match '^\\\\' -and $Path -notmatch '^\\\\\.\\pipe\\') { throw "$Context is UNC" }
-              if ($Path -match '[<>"|?*]') { throw "$Context contains invalid chars" }
-              return $true
-          }
-
-          # Test valid path
-          try {
-            Test-SafePath -Path "C:\Users\test" -Context "valid"
-            Write-Host "Valid path: PASS"
-          } catch {
-            Write-Host "Valid path: FAIL $_"
-            exit 1
-          }
-
-          # Test traversal
-          try {
-            Test-SafePath -Path "C:\..\Windows" -Context "traversal"
-            Write-Host "Traversal: FAIL (should reject)"
-            exit 1
-          } catch {
-            Write-Host "Traversal: PASS (rejected)"
-          }
-
-          # Test UNC
-          try {
-            Test-SafePath -Path "\\server\share" -Context "unc"
-            Write-Host "UNC: FAIL (should reject)"
-            exit 1
-          } catch {
-            Write-Host "UNC: PASS (rejected)"
-          }
-
-          Write-Host ""
-          Write-Host "=== All PowerShell Tests Passed ==="
-
       - name: Test MCP server import
         shell: bash
         run: |
@@ -202,3 +119,7 @@ jobs:
             process.exit(1);
           });
           " 2>&1 | head -10
+
+      - name: Test setup
+        shell: bash
+        run: node --test tests/setup-*.test.mjs

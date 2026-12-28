@@ -61,7 +61,10 @@ function runServerRpc(args = [], env = {}, { requests = [], waitMs = 10000 } = {
       child.kill();
       resolve({ stdout, stderr });
     };
-    const timer = setTimeout(finish, waitMs);
+    const timer = setTimeout(() => {
+      console.error(`MCP server did not answer request ${lastId} in ${waitMs} ms (exit code ${child.exitCode}, signal ${child.signalCode}, stderr: ${stderr || 'empty'})`);
+      finish();
+    }, waitMs);
     child.stdout.on('data', () => {
       if (parseResponses(stdout).some(r => r.id === lastId)) finish();
     });

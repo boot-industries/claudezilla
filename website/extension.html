@@ -16,58 +16,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
   <link rel="stylesheet" href="/assets/styles.css?v=11">
   <style>
-    /* Platform Tabs */
-    .platform-tabs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 24px;
-      flex-wrap: wrap;
-    }
-
-    .platform-tab {
-      padding: 12px 24px;
-      border-radius: 8px;
-      font-family: 'Orbitron', sans-serif;
-      font-size: 13px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      cursor: pointer;
-      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-      background: var(--bg-card);
-      color: var(--text-secondary);
-      border: 2px solid transparent;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .platform-tab:hover {
-      border-color: var(--terracotta);
-      color: var(--text-primary);
-    }
-
-    .platform-tab.active {
-      background: var(--terracotta);
-      color: var(--bg-dark);
-      border-color: var(--terracotta);
-      box-shadow: 0 0 20px var(--terracotta-glow);
-    }
-
-    .platform-tab .icon {
-      font-size: 18px;
-    }
-
-    .platform-content {
-      display: none;
-    }
-
-    .platform-content.active {
-      display: block;
-      animation: slideInLeft 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-    /* Auto-config badge */
+    /* Badge next to a step title */
     .auto-badge {
       display: inline-flex;
       align-items: center;
@@ -262,7 +211,7 @@
         <p class="tagline">3 steps. 2 minutes.</p>
         <p class="description">
           Install Claudezilla and connect it to Claude Code.
-          The installer configures Claude Code for you.
+          One command sets up every coding agent it finds.
         </p>
         <div class="cta-row">
           <a href="https://addons.mozilla.org/firefox/addon/claudezilla/" class="firefox-badge" target="_blank" rel="noopener">
@@ -271,7 +220,7 @@
         </div>
         <div class="version-badge">
           <span class="new">NEW</span>
-          <span>v0.7.8 — rich-text typing, sturdier host and tab pool, per-profile OMP install</span>
+          <span>v0.7.9 — one command to install and update</span>
         </div>
       </div>
       <div class="hero-visual">
@@ -311,7 +260,7 @@
     <section class="setup-guide">
       <h2 class="section-title">Quick Start</h2>
       <p class="section-subtitle">
-        The installer configures the MCP server, permissions, and dependencies. It needs <code>claude</code> on your PATH, and on macOS/Linux <code>jq</code> for the permission list and the omp config; without them it prints a warning with the manual steps instead.
+        The same steps work on macOS, Linux and Windows. You need Firefox 140+ and <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a> 18.17 or newer.
       </p>
 
       <div class="steps">
@@ -319,8 +268,8 @@
         <div class="step">
           <div class="step-number">1</div>
           <div class="step-content">
-            <h3>Install Firefox Extension</h3>
-            <p>Get Claudezilla from Mozilla Add-ons. Click the button above or search "Claudezilla" in Firefox.</p>
+            <h3>Install the Firefox Add-on</h3>
+            <p>Get Claudezilla from <a href="https://addons.mozilla.org/firefox/addon/claudezilla/" target="_blank" rel="noopener">Firefox Add-ons</a>. A welcome page opens with the next step.</p>
           </div>
         </div>
 
@@ -328,87 +277,45 @@
         <div class="step">
           <div class="step-number">2</div>
           <div class="step-content">
-            <h3>Run Installer <span class="auto-badge"><span class="dot"></span>Auto-Config</span></h3>
-            <p>Clone the repo and run the installer for your platform.</p>
-
-            <!-- Platform Tabs -->
-            <div class="platform-tabs">
-              <button class="platform-tab active" data-platform="macos">
-                <span class="icon"></span> macOS
-              </button>
-              <button class="platform-tab" data-platform="linux">
-                <span class="icon"></span> Linux
-              </button>
-              <button class="platform-tab" data-platform="windows">
-                <span class="icon"></span> Windows
-              </button>
-            </div>
-
-            <!-- macOS -->
-            <div class="platform-content active" data-platform="macos">
-              <pre><code>git clone https://github.com/boot-industries/claudezilla.git
-cd claudezilla
-./install/install-macos.sh</code></pre>
-            </div>
-
-            <!-- Linux -->
-            <div class="platform-content" data-platform="linux">
-              <pre><code>git clone https://github.com/boot-industries/claudezilla.git
-cd claudezilla
-./install/install-linux.sh</code></pre>
-            </div>
-
-            <!-- Windows -->
-            <div class="platform-content" data-platform="windows">
-              <pre><code># In PowerShell (no administrator rights needed: it writes to your user registry hive, your user profile and the cloned folder)
-git clone https://github.com/boot-industries/claudezilla.git
-cd claudezilla
-.\install\install-windows.ps1</code></pre>
-            </div>
+            <h3>Run Setup <span class="auto-badge"><span class="dot"></span>One Command</span></h3>
+            <p>Run this in a terminal. It installs the helper that links Firefox to your agents. No administrator rights needed.</p>
+            <pre><code>npx -y claudezilla@latest setup</code></pre>
 
             <!-- What gets configured -->
             <div class="config-list">
               <div class="config-item">
                 <div class="check">✓</div>
                 <div class="details">
-                  <strong>Native Messaging Host</strong>
-                  <span>Connects Firefox extension to Claude Code</span>
+                  <strong>Helper</strong>
+                  <span>Copied to <code>~/.claudezilla/helper</code> (Windows: <code>%LOCALAPPDATA%\claudezilla\helper</code>) and registered with Firefox</span>
                 </div>
               </div>
               <div class="config-item">
                 <div class="check">✓</div>
                 <div class="details">
                   <strong>MCP Server Registration</strong>
-                  <span>Runs <code>claude mcp add --scope user</code></span>
+                  <span>Claude Code, Codex, Antigravity, OMP (every profile), Pi 0.99 or newer, and Mercury. Your own settings for the claudezilla server are kept</span>
                 </div>
               </div>
               <div class="config-item">
                 <div class="check">✓</div>
                 <div class="details">
                   <strong>Tool Permissions</strong>
-                  <span>Auto-allows the Claudezilla tools in settings.json</span>
+                  <span>Allows the Claudezilla tools in Claude Code's <code>settings.json</code>, except the two that Claude Code should ask about</span>
                 </div>
               </div>
               <div class="config-item">
                 <div class="check">✓</div>
                 <div class="details">
-                  <strong>Dependencies</strong>
-                  <span>Installs npm packages for MCP server</span>
-                </div>
-              </div>
-              <div class="config-item">
-                <div class="check">✓</div>
-                <div class="details">
-                  <strong>Linux only: Headless Browser</strong>
-                  <span>Builds an XPI and creates the <code>~/.mozilla/firefox/claudezilla-headless</code> profile, whose <code>user.js</code> sets <code>xpinstall.signatures.required=false</code>; writes <code>start-browser.sh</code> and a systemd user unit (not enabled)</span>
+                  <strong>Agent Skill</strong>
+                  <span>Links the <code>claudezilla-browser</code> skill into the skills folders of your agents</span>
                 </div>
               </div>
             </div>
             <p>
-              Other agent harnesses (macOS and Linux): add <code>--target omp</code>, <code>pi</code>, <code>hermes</code>,
-              <code>mercury</code> or <code>all</code> (default <code>claude</code>). The <code>omp</code> target writes
-              <code>~/.omp/agent/mcp.json</code>; the others print the config to add. The installer also links the
-              <code>claudezilla-browser</code> Agent Skill. The Windows installer configures Claude Code only.
+              Setup connects every agent it finds. For Hermes Agent, and where it cannot change an entry safely, it prints the
+              settings to add. To set up one agent only, add <code>--target claude</code>, <code>codex</code>,
+              <code>antigravity</code>, <code>omp</code>, <code>pi</code>, <code>mercury</code> or <code>hermes</code>.
             </p>
           </div>
         </div>
@@ -417,27 +324,64 @@ cd claudezilla
         <div class="step">
           <div class="step-number success">3</div>
           <div class="step-content">
-            <h3>Restart Claude Code</h3>
-            <p>Close and reopen Claude Code (or run <code>/mcp</code>) to load the new MCP server. That's it!</p>
+            <h3>Restart Your Agent Sessions</h3>
+            <p>Close and reopen Claude Code or your other agents to load the MCP server. That's it! If the Claudezilla popup does not show "Connected", restart Firefox.</p>
             <pre><code># Verify connection in Claude Code
 "Claude, take a screenshot of https://example.com"</code></pre>
           </div>
         </div>
       </div>
 
+      <div class="note">
+        <strong>⬆️ Updating</strong>
+        <p>
+          Run the same command again, then restart Firefox and your agent sessions. Setup is never automatic: Firefox
+          updates the add-on, but the helper changes only when you run the command. When the helper is older than the
+          add-on, the Claudezilla popup says so and your agent is told once per session.
+        </p>
+      </div>
+
+      <div class="note">
+        <strong>📁 Installed From a Clone Before?</strong>
+        <p>
+          Run the same command once. It moves the Firefox registration and your agents to the new helper folder, then names
+          the old clone and what still uses it. Keep the clone if you work on the code or linked the focus-loop plugin
+          from it.
+        </p>
+      </div>
+
+      <div class="note">
+        <strong>🖥️ Linux Without a Screen?</strong>
+        <p>
+          The repository has a script for a headless Firefox profile and a systemd user unit:
+          <code>install/linux-headless.sh</code>. See the
+          <a href="https://github.com/boot-industries/claudezilla#linux-without-a-screen" target="_blank" rel="noopener">README</a>.
+        </p>
+      </div>
+
       <!-- Manual Config Collapsible -->
       <div class="collapsible">
         <button class="collapsible-trigger">
           <span class="icon">▶</span>
-          <h4>Manual Configuration (if auto-config fails)</h4>
+          <h4>Manual Configuration (other MCP clients, or if setup reports a problem)</h4>
         </button>
         <div class="collapsible-content">
           <p style="margin-bottom: 16px; color: var(--text-secondary);">
-            If the installer couldn't auto-configure Claude Code, add these manually:
+            Run setup first: it installs the helper these entries point to.
           </p>
 
-          <h4 style="color: var(--terracotta); margin-bottom: 12px; font-family: 'Orbitron', sans-serif; font-size: 14px;">Register the MCP server</h4>
-          <pre><code>claude mcp add --scope user claudezilla -- node /path/to/claudezilla/mcp/server.js</code></pre>
+          <h4 style="color: var(--terracotta); margin-bottom: 12px; font-family: 'Orbitron', sans-serif; font-size: 14px;">Claude Code: register the MCP server</h4>
+          <pre><code>claude mcp add --scope user claudezilla -- node ~/.claudezilla/helper/mcp/server.js</code></pre>
+
+          <h4 style="color: var(--terracotta); margin: 24px 0 12px; font-family: 'Orbitron', sans-serif; font-size: 14px;">Other MCP clients</h4>
+          <pre><code>{
+  "mcpServers": {
+    "claudezilla": {
+      "command": "node",
+      "args": ["/path/to/home/.claudezilla/helper/mcp/server.js"]
+    }
+  }
+}</code></pre>
 
           <h4 style="color: var(--terracotta); margin: 24px 0 12px; font-family: 'Orbitron', sans-serif; font-size: 14px;">~/.claude/settings.json</h4>
           <pre><code>{
@@ -451,8 +395,9 @@ cd claudezilla
 }</code></pre>
 
           <p style="margin-top: 16px; color: var(--text-secondary); font-size: 14px;">
-            Replace <code>/path/to/claudezilla</code> with the actual path where you cloned the repo.
-            The installer writes the full tool list (see <code>install/claude-permissions.json</code>).
+            Replace <code>/path/to/home</code> with your home folder. On Windows the file is
+            <code>%LOCALAPPDATA%\claudezilla\helper\mcp\server.js</code>.
+            Setup writes the full tool list (see <code>install/claude-permissions.json</code> in the helper folder).
             Two tools are not on it: <code>firefox_evaluate</code> (add it by hand if you turn on
             JavaScript evaluation in the extension) and <code>firefox_attach_tab</code>, so Claude Code
             asks before an agent drives one of your own tabs.
@@ -528,8 +473,9 @@ cd claudezilla
           Check the debug log <code>claudezilla-debug.log</code> in <code>$CLAUDEZILLA_IPC_DIR</code>, else
           <code>$XDG_RUNTIME_DIR</code>, else <code>~/.claudezilla/</code> (macOS/Linux), or
           <code>%LOCALAPPDATA%\claudezilla\debug.log</code> (Windows). Make sure Firefox is running with the
-          extension loaded, then ask Claude to run <code>firefox_diagnose</code>. Click the Claudezilla icon in
-          Firefox to test the connection.
+          add-on installed, then ask Claude to run <code>firefox_diagnose</code>. Click the Claudezilla icon in
+          Firefox to test the connection. To check the installation, run
+          <code>npx -y claudezilla@latest status</code>; it changes nothing.
         </p>
       </div>
 
@@ -537,8 +483,7 @@ cd claudezilla
         <strong>🔄 MCP Not Loading?</strong>
         <p>
           Run <code>/mcp</code> in Claude Code to reconnect. If Claudezilla isn't listed,
-          run <code>claude mcp get claudezilla</code> to check the path to <code>server.js</code>, or
-          re-register it with <code>claude mcp add --scope user claudezilla -- node /path/to/claudezilla/mcp/server.js</code>.
+          run <code>npx -y claudezilla@latest setup</code> again, then restart Claude Code.
         </p>
       </div>
 
@@ -547,7 +492,7 @@ cd claudezilla
         <p>
           If Claude asks for permission on every tool call, ensure the tool name
           (for example <code>mcp__claudezilla__firefox_click</code>) is in your
-          <code>~/.claude/settings.json</code> allow list. The installer writes the full list.
+          <code>~/.claude/settings.json</code> allow list. Setup writes the full list.
           Two tools are never on it: <code>firefox_evaluate</code> (add it by hand if you enable
           JavaScript evaluation in the extension) and <code>firefox_attach_tab</code>, so Claude Code
           asks before an agent drives one of your own tabs.

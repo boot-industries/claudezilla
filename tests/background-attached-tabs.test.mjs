@@ -125,6 +125,7 @@ function createHarness({
         return { version: 'test' };
       },
       onMessage: runtimeMessages,
+      onInstalled: event(),
       getURL(path) {
         return `moz-extension://test/${path}`;
       },
@@ -274,9 +275,11 @@ function createHarness({
     },
   };
 
+  const logs = [];
+  const record = (...args) => logs.push(args.map((arg) => (arg instanceof Error ? arg.stack : JSON.stringify(arg))).join(' '));
   const context = vm.createContext({
     browser,
-    console: { log() {}, error() {} },
+    console: { log: record, error: record },
     crypto: { randomUUID },
     navigator: { userAgent: 'test' },
     URL,
@@ -294,7 +297,7 @@ function createHarness({
     return response;
   }
 
-  return { browser, calls, command, storage, tabsRemoved, windowGetStarted, autoLoad, emitStatus };
+  return { browser, calls, command, logs, storage, tabsRemoved, tabsUpdated, windowGetStarted, autoLoad, emitStatus };
 }
 
 describe('attached user tabs', () => {
@@ -518,8 +521,104 @@ describe('attached user tabs', () => {
   });
 });
 
+describe('console output', () => {
+  it('names the command, never the page content or the typed text', async () => {
+    const harness = createHarness({ contentResults: { getContent: { text: 'PAGE-TEXT' } } });
+    await harness.command('attachTab', { tabId: 42, agentId: 'agent-a' });
+
+    const read = await harness.command('getContent', { tabId: 42 });
+    assert.equal(read.result.text, 'PAGE-TEXT');
+    harness.browser.tabs.sendMessage = async () => ({ success: false, error: 'Cannot type TYPED-TEXT into #PAGE-TEXT' });
+    const typed = await harness.command('type', { tabId: 42, selector: '#name', text: 'TYPED-TEXT' });
+    assert.match(typed.error, /TYPED-TEXT/);
+    harness.browser.runtime.onMessage.emit({ action: 'openPopup', text: 'PAGE-TEXT' }, { tab: { id: 42 }, url: 'https://example.test/' });
+
+    const output = harness.logs.join('\n');
+    assert.match(output, /getContent/);
+    assert.doesNotMatch(output, /PAGE-TEXT|TYPED-TEXT/);
+  });
+});
+
+describe('addresses Firefox refuses', () => {
+  const dedicated = () => createHarness({
+    allowTabCreate: true,
+    allowWindowCreate: true,
+    storage: { adoptCurrentWindow: false, claudezilla: { privateMode: false } },
+  });
+  // What Firefox reports for a blocked port: the address, already complete
+  const refuse = (harness, tabId, url) => harness.tabsUpdated.emit(tabId, { status: 'complete', url }, { id: tabId, url });
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  for (const [url, expected] of [
+    ['file:///tmp/page.html', /http:\/\/localhost/],
+    ['about:config', /only about: page they can open is about:blank/],
+    ['about:newtab', /about:blank/],
+    ['javascript:alert(1)', /URL scheme not allowed/],
+  ]) {
+    it(`explains why ${url} cannot be opened, without opening a tab`, async () => {
+      const harness = dedicated();
+      for (const name of ['createWindow', 'navigate']) {
+        const response = await harness.command(name, { url, agentId: 'agent-a' });
+        assert.equal(response.success, false);
+        assert.match(response.error, expected);
+      }
+      assert.equal(harness.calls.windowsCreated, 0);
+    });
+  }
+
+  it('still opens about:blank', async () => {
+    const harness = dedicated();
+    assert.equal((await harness.command('createWindow', { url: 'about:blank', agentId: 'agent-a' })).success, true);
+    assert.equal((await harness.command('navigate', { url: 'about:blank', agentId: 'agent-a' })).success, true);
+  });
+
+  it('answers navigate to a blocked port with an error that names the port', { timeout: 5000 }, async () => {
+    const harness = dedicated();
+    const { result } = await harness.command('createWindow', { url: 'https://example.test/', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    const navigated = harness.command('navigate', { url: 'http://localhost:1', agentId: 'agent-a' });
+    await tick();
+    refuse(harness, result.tabId, 'http://localhost:1/');
+
+    const response = await navigated;
+    assert.equal(response.success, false);
+    assert.match(response.error, /LOAD_REFUSED.*port 1\b/);
+  });
+
+  it('answers createWindow for a blocked port with the tab that stays open', { timeout: 5000 }, async () => {
+    const harness = dedicated();
+    harness.autoLoad.enabled = false;
+    const created = harness.command('createWindow', { url: 'http://localhost:1/', agentId: 'agent-a' });
+    await tick();
+    const [{ tabId }] = JSON.parse(JSON.stringify(harness.storage.claudezillaWindowState.tabs));
+    refuse(harness, tabId, 'http://localhost:1/');
+
+    const response = await created;
+    assert.equal(response.success, false);
+    assert.match(response.error, new RegExp(`LOAD_REFUSED.*Tab ${tabId} `));
+  });
+
+  it('accepts a load that starts after the old page pushed the same address', { timeout: 5000 }, async () => {
+    const harness = dedicated();
+    const { result } = await harness.command('createWindow', { url: 'https://example.test/', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a' });
+    await tick();
+    refuse(harness, result.tabId, 'https://example.test/next');
+    const tab = await harness.browser.tabs.get(result.tabId);
+    harness.emitStatus(tab, 'loading');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    harness.emitStatus(tab, 'complete');
+
+    const response = await navigated;
+    assert.equal(response.success, true, response.error);
+  });
+});
+
 describe('messages from extension pages', () => {
-  const fromPage = { tab: { id: 42 } };
+  const fromPage = { tab: { id: 42 }, url: 'https://example.test/' };
   const fromPopup = {};
   const send = (harness, message, sender) => harness.browser.runtime.onMessage.emit(message, sender)[0];
 

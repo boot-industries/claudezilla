@@ -373,7 +373,7 @@ function settlePendingRequest(id, response) {
  * Handle message from extension (via native messaging stdin)
  */
 function handleExtensionMessage(message) {
-  const { id, command, success, result, error } = message;
+  const { id, command, params, success, result, error } = message;
 
   log('Received from extension:', id ?? '-', command ?? '', success === undefined ? 'event' : success ? 'ok' : 'error');
 
@@ -383,7 +383,7 @@ function handleExtensionMessage(message) {
     return;
   }
 
-  // Handle extension-initiated requests (like ping from popup)
+  // Handle extension-initiated requests (from the popup and the welcome page)
   if (command === 'ping') {
     sendMessage({ id, success: true, result: { pong: true, timestamp: Date.now() } });
   } else if (command === 'version') {
@@ -397,6 +397,15 @@ function handleExtensionMessage(message) {
         features: ['security-hardened', 'focus-loop', 'auto-retry', 'task-detection', 'expression-validation', 'windows-support', 'autonomous-install', 'session-scoped-loops', 'activation-recovery'],
       },
     });
+  } else if (command === 'getLoopState' || command === 'stopLoop') {
+    // The popup belongs to no agent session: it shows whichever loop is
+    // active, then stops that one by the session ID it was given. Add-ons up
+    // to 0.7.8 send no ID, so stop the loop they were shown.
+    const running = [...loopStates].find(([, state]) => state.active && !isLoopTimedOut(state));
+    const sessionId = params?.sessionId ?? running?.[0];
+    handleLoopCommand(command, { sessionId }, (response) => sendMessage({ id, ...response }));
+  } else if (command) {
+    sendMessage({ id, success: false, error: `Unknown command: ${command}` });
   }
 }
 

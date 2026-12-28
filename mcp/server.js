@@ -24,14 +24,16 @@ import { getSocketPath, getAuthTokenPath } from '../host/ipc.js';
 import { requestOverSocket } from './socket-request.js';
 import { createAgentReaper, resolveAgentTimeout } from './agent-reaper.js';
 import { domainAllowed } from './domain-allowlist.js';
+import { helperNotice } from './helper-version.js';
 import { createAutostart, probeHostSocket, withAutostartDetail } from './autostart.js';
 
 // Single source of truth for the MCP server version. Reading from
 // package.json at module load keeps the version response in sync with the
 // npm-tracked version without manual edits in two places.
-const MCP_VERSION = JSON.parse(
+const readInstalledVersion = () => JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
 ).version;
+const MCP_VERSION = readInstalledVersion();
 
 // Platform-independent paths from ipc.js abstraction layer
 const SOCKET_PATH = getSocketPath();
@@ -250,6 +252,40 @@ function trackCurrentTab(toolName, toolArgs, result) {
 }
 
 /**
+ * Notice for an add-on that is newer than this helper, or null.
+ * @param {string|undefined} extensionVersion
+ */
+function describeHelperVersion(extensionVersion) {
+  let installed = MCP_VERSION;
+  try {
+    installed = readInstalledVersion();
+  } catch {
+    // The helper folder is being replaced right now: judge by the running version.
+  }
+  return helperNotice({ running: MCP_VERSION, installed, extension: extensionVersion });
+}
+
+let helperVersionChecked = false;
+
+/**
+ * Compare versions with the add-on once per session, after the first
+ * successful call. Never fails or repeats: the notice is not worth an error.
+ */
+async function helperNoticeOnce() {
+  if (helperVersionChecked) return null;
+  helperVersionChecked = true;
+  try {
+    const response = await sendCommandOnce('version', {}, {
+      autostart: false,
+      timeoutMs: PROBE_COMMAND_TIMEOUT_MS,
+    });
+    return describeHelperVersion(response.result?.extension);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Run diagnostics on Claudezilla connection
  * Checks socket, auth token, permissions, and connectivity
  */
@@ -336,6 +372,13 @@ async function runDiagnostics() {
         status: 'ok',
         version: versionResult.result,
       });
+      const notice = describeHelperVersion(versionResult.result?.extension);
+      diagnostics.checks.push({
+        name: 'helper_version',
+        status: notice ? 'outdated' : 'ok',
+        version: MCP_VERSION,
+      });
+      if (notice) diagnostics.notice = notice;
     } catch (e) {
       diagnostics.checks.push({
         name: 'extension_version',
@@ -1937,6 +1980,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     if (response.success) {
+      const notice = await helperNoticeOnce();
+      const noticeContent = notice ? [{ type: 'text', text: notice }] : [];
+
       // Special handling for screenshots - return as image
       if (name === 'firefox_screenshot' && response.result?.dataUrl) {
         // Detect format from data URL
@@ -1958,6 +2004,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             { type: 'text', text: JSON.stringify(savedPath ? { ...meta, savedPath } : meta) },
             { type: 'image', data: base64Data, mimeType },
+            ...noticeContent,
           ],
         };
       }
@@ -1973,6 +2020,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             type: 'text',
             text: resultText,
           },
+          ...noticeContent,
         ],
       };
     } else {

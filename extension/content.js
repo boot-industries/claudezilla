@@ -468,6 +468,66 @@ function initFocusglow() {
 let focusglowBox = null;       // Last drawn box, viewport coordinates
 let focusglowGlideFrom = null; // Box the current glide started at
 let focusglowGlideStart = 0;
+const FOCUSGLOW_COVER_CHECK_MS = 50;
+let focusglowCovered = false;
+let focusglowCoverCheckedAt = 0;
+
+/**
+ * Parent in the tree the page is drawn from: the slot an element is shown in,
+ * then its parent, then the host of its shadow root
+ * @param {Node} node
+ * @returns {Node|null}
+ */
+function drawnParent(node) {
+  return node.assignedSlot || node.parentNode || node.host || null;
+}
+
+/**
+ * Whether a fixed or sticky layer (header, modal, banner) hides an element at
+ * the middle of its visible part. A layer that contains the element does not
+ * hide it, and neither does anything the element contains.
+ * @param {Element} el
+ * @param {DOMRect} rect - Its bounding client rect
+ * @returns {boolean}
+ */
+function isCoveredByFixedLayer(el, rect) {
+  const x = (Math.max(rect.left, 0) + Math.min(rect.right, window.innerWidth)) / 2;
+  const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, window.innerHeight)) / 2;
+  let hit = document.elementFromPoint(x, y);
+  // The badge is drawn above the glow in any case
+  if (!hit || hit === watermarkElement) return false;
+  // Content in a shadow root is reported as its host: look inside
+  for (let root = hit.openOrClosedShadowRoot; root; root = hit.openOrClosedShadowRoot) {
+    const inner = root.elementFromPoint(x, y);
+    if (!inner || inner === hit) break;
+    hit = inner;
+  }
+
+  const containers = new Set();
+  for (let node = el; node; node = drawnParent(node)) containers.add(node);
+
+  let layered = false;
+  let node = hit;
+  while (node && !containers.has(node)) {
+    if (node.nodeType === 1 && /fixed|sticky/.test(window.getComputedStyle(node).position)) layered = true;
+    node = drawnParent(node);
+  }
+  return layered && node !== el;
+}
+
+/**
+ * Animation frame while the glow is shown. Hit testing is too much work for
+ * every frame, so the layer check runs on some of them only.
+ */
+function onFocusglowFrame() {
+  if (!focusglowTarget) return;
+  const now = performance.now();
+  if (now - focusglowCoverCheckedAt >= FOCUSGLOW_COVER_CHECK_MS) {
+    focusglowCoverCheckedAt = now;
+    focusglowCovered = isCoveredByFixedLayer(focusglowTarget, focusglowTarget.getBoundingClientRect());
+  }
+  trackFocusglow();
+}
 
 /**
  * Draw the glow around its target, then again on every frame while it is shown,
@@ -476,7 +536,7 @@ let focusglowGlideStart = 0;
  */
 function trackFocusglow() {
   if (!focusglowTarget) return;
-  focusglowRaf = requestAnimationFrame(trackFocusglow);
+  focusglowRaf = requestAnimationFrame(onFocusglowFrame);
 
   const rect = focusglowTarget.getBoundingClientRect();
   // The host sits at its containing block's origin, wherever the page puts it.
@@ -503,8 +563,9 @@ function trackFocusglow() {
   focusglowBox = box;
 
   const { style } = focusglowFrame;
-  // Hidden or removed target: nothing to surround
-  style.visibility = rect.width > 0 && rect.height > 0 ? 'visible' : 'hidden';
+  // Hidden or removed target: nothing to surround. Covered target: the glow is
+  // drawn above everything and would show on top of the layer.
+  style.visibility = rect.width > 0 && rect.height > 0 && !focusglowCovered ? 'visible' : 'hidden';
   style.left = `${box.left - origin.left}px`;
   style.top = `${box.top - origin.top}px`;
   style.width = `${box.right - box.left}px`;
@@ -517,6 +578,22 @@ function hideFocusglow() {
   focusglowTarget = null;
   focusglowFrame.classList.remove('visible');
   focusglowElement.style.setProperty('display', 'none', 'important');
+}
+
+/**
+ * Draw the glow over a modal dialog, popover or fullscreen element that holds
+ * the target. Firefox paints these above every z-index, so the glow has to
+ * join them, and the last one shown is on top.
+ * @param {Element} el - Target element
+ */
+function raiseFocusglowFor(el) {
+  let node = el;
+  while (node && !node.matches?.(':modal, :popover-open, :fullscreen')) node = drawnParent(node);
+  // Removing the attribute also takes the glow out of the top layer
+  focusglowElement.removeAttribute('popover');
+  if (!node) return;
+  focusglowElement.setAttribute('popover', 'manual');
+  focusglowElement.showPopover();
 }
 
 /**
@@ -548,8 +625,10 @@ function moveFocusTo(el) {
       .map((radius) => `max(6px, calc(${radius} + ${FOCUSGLOW_GAP_PX}px))`).join(' ');
   }
 
+  raiseFocusglowFor(el);
   focusglowElement.style.setProperty('display', 'block', 'important');
   cancelAnimationFrame(focusglowRaf);
+  focusglowCoverCheckedAt = -Infinity;
   // Also flushes the layout of the just-shown frame, so the fade-in has a start
   trackFocusglow();
   focusglowFrame.getBoundingClientRect();

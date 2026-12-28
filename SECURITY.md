@@ -75,7 +75,7 @@ const ALLOWED_COMMANDS = new Set([
 
 **Why:** Only predefined actions can be performed over the socket. The exception is `firefox_evaluate` (`evaluate`), which runs arbitrary JavaScript in the page once the user enables it in the popup (§12).
 
-Messages inside the extension are whitelisted per sender as well: a content script may only ask for the popup (`openPopup`), and the popup may only send `ping`, `version`, `getLoopState` and `stopLoop`.
+Messages inside the extension are whitelisted per sender as well: a content script may only ask for the popup (`openPopup`), and the extension's own pages (popup, welcome page) may only send `checkHelper`, `getLoopState` and `stopLoop`.
 
 ### 2. Structured Data Model
 
@@ -126,10 +126,10 @@ The Unix socket is secured with multiple layers:
 
 All URL inputs are validated before navigation:
 
-- **Allowed schemes:** `http:`, `https:`, `about:`, `file:` (local files)
-- **Blocked:** `javascript:`, `data:`, `chrome://`, `moz-extension://`, etc.
+- **Allowed:** `http:`, `https:` and `about:blank`
+- **Blocked:** `file:`, every other `about:` page, `javascript:`, `data:`, `chrome://`, `moz-extension://`, etc.
 
-**Why:** Prevents XSS and arbitrary code execution via URL injection. `file://` is allowed since Claude Code runs locally with full filesystem access.
+**Why:** Prevents XSS and arbitrary code execution via URL injection. Firefox does not let extensions open `file:` URLs or other `about:` pages, so these fail with a clear error. To view local files, serve them over `http://localhost`.
 
 ### 7. Multi-Agent Tab Isolation (v0.4.5)
 
@@ -150,7 +150,7 @@ Monitoring, logging and screenshot files handle sensitive data as follows:
 - **No request bodies:** POST data is never captured (passwords, tokens)
 - **URL redaction:** Query parameters matching sensitive patterns are masked in captured network requests and in `firefox_list_all_tabs`
 - **Debug log permissions:** 0600 (user-only read/write), capped at 10MB (rotated to `.1`)
-- **Command logging:** The host log and the extension's `CLI command:` line record command names, not parameters (the host logs the first 50 characters of a focus-loop prompt). Known gap: the extension console (about:debugging inspector) still prints every raw host message, parameters (typed text, passwords) included.
+- **Command logging:** The host log and the extension's `CLI command:` line record command names, not parameters (the host logs the first 50 characters of a focus-loop prompt). The extension console (about:debugging inspector) does not print message contents, parameters or the error text of a failed command. Before 0.7.9 it printed every raw host message, typed text included.
 - **Screenshot files:** `savePath` must be inside the temp or working directory and end in `.jpg`/`.jpeg` (JPEG) or `.png` (PNG); files are written 0600 without following symlinks (macOS/Linux), and only that file is written. Without `savePath`, `CLAUDEZILLA_SCREENSHOT_FILES=1` writes to a 0700 `claudezilla-screenshots` directory under the temp directory and keeps the newest 50.
 
 **Why:** Prevents credential leakage through monitoring features.
@@ -210,6 +210,37 @@ Users opt in via the popup checkbox in the **Security** section, which sets `cla
 
 **Why:** `firefox_type` is pre-approved. Unfiltered markup would run script in the page and bypass the `firefox_evaluate` opt-in (§12).
 
+### 14. Setup and Updates (v0.7.9)
+
+`npx -y claudezilla@latest setup` installs and updates the helper (native host and MCP server).
+
+- **Never automatic:** Setup runs only when someone runs the command. The add-on shows the command and the MCP server tells the agent once per session when the helper is older than the add-on; neither runs it. The notice tells the agent not to run it without asking the user.
+- **Package contents:** The npm package has no install scripts. It contains the MCP server's dependencies, installed from `mcp/package-lock.json` with `npm ci --ignore-scripts`, so your computer does not resolve them. The package build fails if any included package has an install script or a native build.
+- **Version choice:** `@latest` runs the newest published version. To choose the version yourself, name it, for example `claudezilla@0.7.9`.
+- **Helper folder:** `~/.claudezilla/helper` (Windows: `%LOCALAPPDATA%\claudezilla\helper`). It belongs to your user account; setup needs no administrator rights.
+
+What setup changes in your configuration:
+
+- **Firefox:** the native messaging manifest `claudezilla.json`, which allows only the add-on `claudezilla@boot.industries`; on Windows also the registry key `HKCU\Software\Mozilla\NativeMessagingHosts\claudezilla`
+- **Claude Code:** the `claudezilla` MCP server for your user, and existing `claudezilla` entries of single projects; the tool allow-list in `~/.claude/settings.json`; a link to the `claudezilla-browser` skill in `~/.claude/skills`. An unused entry that older installers wrote to `~/.claude/mcp.json` is removed.
+- **Allow-list:** `firefox_evaluate` and `firefox_attach_tab` are not added. Setup replaces `mcp__claudezilla__*`, which older releases wrote, with the tool list. It removes `mcp__claudezilla__firefox_attach_tab` only when no helper was installed before, because then the entry may come from an old installer. Later runs keep it, so it stays if you add it yourself. If the first run used `--target` for another agent, an old entry stays too: check the list if you want Claude Code to ask.
+- **Codex:** the `claudezilla` server in `config.toml`, through `codex mcp add`. If your entry has settings that Codex would drop, setup leaves it alone and prints the new values.
+- **Antigravity:** the `claudezilla` server in `~/.gemini/config/mcp_config.json`, and in the older `~/.gemini/antigravity/mcp_config.json` only if it already has one; a skill link in `~/.gemini/config/skills`
+- **OMP:** the `claudezilla` server in `mcp.json` of the default profile and every named profile
+- **Pi:** the `claudezilla` server in `~/.pi/agent/mcp.json`
+- **Mercury CLI:** the `claudezilla` server for your user, through `mercury mcp import`
+- **Mercury Agent:** a new `claudezilla` server through `mercury mcp add`, with every Claudezilla tool visible to the agent (`--allow '*'`) and none approved in advance. Mercury Agent [asks before each MCP tool call](https://mercuryagent.sh/docs/integrations/mcp), also in its Allow All mode, unless you answer "Always" or name the tool in `autoApprove`. An existing entry is not changed: setup prints the new values. A skill link in `~/.mercury/skills`.
+- **Hermes Agent:** nothing in its settings. Setup prints the server entry and you add it.
+- **Skill link:** `~/.agents/skills` for Codex, OMP, Pi, Mercury and Hermes Agent
+
+The tool allow-list with its two exceptions is a Claude Code setting. In other agents, their own approval settings decide what runs without a question. `firefox_evaluate` stays off in every agent until you enable it in the popup (§12).
+
+On Linux, the Codex entry and new entries for Antigravity and Mercury Agent also store the path in `XDG_RUNTIME_DIR`, so that the MCP server finds the socket. When setup changes an entry through a command of the agent (Claude Code, Codex, Mercury), it passes the entry's environment values as arguments, which other programs on the computer may be able to see while the command runs. Do not keep secrets in the environment of the claudezilla entry.
+
+Other settings in these files stay as they are. Setup does not change a JSON file that is not valid, or an entry that uses a web address. `npx -y claudezilla@latest status` checks the installation and changes nothing. `npx -y claudezilla@latest uninstall` removes the helper, these entries and the skill links. It names what you have to remove by hand: the Hermes Agent entry, and the Codex or Mercury Agent entry when their command is missing.
+
+**Why:** The helper can control your browser, so you decide when it changes.
+
 ## Prompt Injection Mitigation
 
 ### The Risk
@@ -244,7 +275,7 @@ const pageText = response.result.text;  // Treat as DATA
 
 2. **Review automation:** Understand what commands are being run before executing them.
 
-3. **Limit permissions:** The extension has broad permissions (`<all_urls>`). Consider using Firefox containers for sensitive browsing. The installers do not pre-approve `firefox_attach_tab`, so Claude Code asks before an agent drives one of your own tabs; keep it that way unless you want agents to reach every open tab unasked.
+3. **Limit permissions:** The extension has broad permissions (`<all_urls>`). Consider using Firefox containers for sensitive browsing. Setup does not pre-approve `firefox_attach_tab`, so Claude Code asks before an agent drives one of your own tabs; keep it that way unless you want agents to reach every open tab unasked.
 
 4. **Monitor activity:** Check `claudezilla-debug.log` in `$CLAUDEZILLA_IPC_DIR`, else `$XDG_RUNTIME_DIR`, else `~/.claudezilla/` (Windows: `%LOCALAPPDATA%\claudezilla\debug.log`) to see which commands are being executed.
 
@@ -253,6 +284,14 @@ const pageText = response.result.text;  // Treat as DATA
 If you discover a security vulnerability, please report it to: security@boot.industries
 
 ## Changelog
+
+- **0.7.9:** One-command setup (December 2026)
+  - The helper is installed from an npm package with locked, included dependencies and no install scripts (§14)
+  - Setup never runs by itself; the popup and the agent are told when the helper is out of date (§14)
+  - The extension console no longer prints host messages, their parameters or page content (§8)
+  - Navigation allows only `http:`, `https:` and `about:blank` (§6)
+  - Extension pages may only send `checkHelper`, `getLoopState` and `stopLoop` (§1)
+  - The add-on's pages no longer load fonts from Google
 
 - **0.7.8:** Host and tab-pool hardening (December 2026)
   - `firefox_type` rebuilds its `html` parameter from an element allow-list (§13)
