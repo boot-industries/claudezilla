@@ -6,6 +6,7 @@ node_modules/
 *.zip
 web-ext-artifacts/
 artifacts/
+dist/
 
 # OS files
 .DS_Store
@@ -33,7 +34,7 @@ host/run.sh
 # Runtime files
 /tmp/claudezilla.sock
 
-# npm lock files: mcp/package-lock.json is tracked (the installers run npm ci)
+# npm lock files: mcp/package-lock.json is tracked (the package build runs npm ci)
 host/package-lock.json
 
 # Private documentation (PREFIX docs for local use only)
