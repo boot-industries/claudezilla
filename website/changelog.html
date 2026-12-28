@@ -371,6 +371,22 @@
             </li>
             <li class="change-item">
               <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">The focus glow stays on its element on pages that set CSS <code>zoom</code> on <code>&lt;html&gt;</code>.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text"><code>firefox_navigate</code> and <code>firefox_create_window</code> answer once the page has loaded (waiting at most 10&nbsp;s), so the next command no longer fails on a page that is not there yet.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text">Agents that open their first tab at the same moment now share one window; the others used to be left behind, untracked.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
+              <div class="change-text"><code>firefox_screenshot</code> no longer fails when another agent selects a tab while it is capturing.</div>
+            </li>
+            <li class="change-item">
+              <span class="change-tag tag-fix">fix</span>
               <div class="change-text">Tool descriptions state that <code>firefox_press_key</code> events are synthetic (Enter does not submit a form) and that <code>firefox_evaluate</code> runs in the extension's isolated context.</div>
             </li>
             <li class="change-item">

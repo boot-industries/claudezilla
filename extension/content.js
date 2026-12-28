@@ -535,11 +535,16 @@ function moveFocusTo(el) {
     focusglowTarget = el;
   }
 
-  // Corners concentric with the target's own
+  // CSS zoom on <html> would scale the frame's viewport coordinates: cancel it
+  focusglowElement.style.setProperty('zoom', String(1 / (document.documentElement.currentCSSZoom || 1)), 'important');
+
+  // Corners concentric with the target's own, in the pixels the target is drawn at
   const targetStyle = window.getComputedStyle(el);
+  const targetZoom = el.currentCSSZoom || 1;
   for (const corner of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']) {
     focusglowFrame.style[corner] = '';
     focusglowFrame.style[corner] = targetStyle[corner].split(' ')
+      .map((radius) => radius.replace(/[\d.]+(?=px)/g, (px) => px * targetZoom))
       .map((radius) => `max(6px, calc(${radius} + ${FOCUSGLOW_GAP_PX}px))`).join(' ');
   }
 

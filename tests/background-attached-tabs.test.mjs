@@ -12,6 +12,9 @@ function event() {
     addListener(listener) {
       listeners.push(listener);
     },
+    removeListener(listener) {
+      listeners.splice(listeners.indexOf(listener), 1);
+    },
     emit(...args) {
       return listeners.map((listener) => listener(...args));
     },
@@ -77,6 +80,17 @@ function createHarness({
   const tabsUpdated = event();
   const tabsActivated = event();
   const windowsRemoved = event();
+  // Firefox reports a load as `loading` then `complete`, after the tab call
+  // returns. Tests that control the timing switch `autoLoad` off.
+  const autoLoad = { enabled: true };
+  const emitStatus = (tab, status) => tabsUpdated.emit(tab.id, { status }, { ...tab });
+  const loadPage = (tab) => {
+    if (!autoLoad.enabled) return;
+    setImmediate(() => {
+      emitStatus(tab, 'loading');
+      emitStatus(tab, 'complete');
+    });
+  };
   const responses = new Map();
 
   const port = {
@@ -161,6 +175,7 @@ function createHarness({
         };
         tabs.set(tab.id, tab);
         windows.set(id, { id, incognito: !!options.incognito });
+        if (options.url) loadPage(tab);
         return { ...windows.get(id), tabs: [{ ...tab }] };
       },
       async update() {
@@ -210,6 +225,7 @@ function createHarness({
           }
         }
         tabs.set(id, tab);
+        if (options.url) loadPage(tab);
         return { ...tab };
       },
       async update(tabId, changes) {
@@ -222,6 +238,7 @@ function createHarness({
           }
         }
         Object.assign(tab, changes);
+        if (changes.url) loadPage(tab);
         return { ...tab };
       },
       async remove(tabId) {
@@ -277,7 +294,7 @@ function createHarness({
     return response;
   }
 
-  return { browser, calls, command, storage, tabsRemoved, windowGetStarted };
+  return { browser, calls, command, storage, tabsRemoved, windowGetStarted, autoLoad, emitStatus };
 }
 
 describe('attached user tabs', () => {
@@ -636,7 +653,7 @@ describe('adopted window tab selection', () => {
     assert.equal((await harness.browser.tabs.get(42)).active, true);
   });
 
-  it('in a dedicated window, firefox_screenshot still uses captureVisibleTab for the selected tab', async () => {
+  it('in a dedicated window, firefox_screenshot captures the agent tab by ID, so a tab switch cannot abort it', async () => {
     const harness = createHarness({
       tabs: [
         { id: 100, windowId: 7, url: 'https://example.test/agent', title: 'Agent page', active: true, pinned: false, incognito: false },
@@ -663,9 +680,9 @@ describe('adopted window tab selection', () => {
 
     assert.equal(screenshot.success, true, screenshot.error);
     assert.equal(screenshot.result.tabId, 100);
-    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,visible');
-    assert.deepEqual(harness.calls.captures.visible, [7]);
-    assert.deepEqual(harness.calls.captures.tab, []);
+    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,captured');
+    assert.deepEqual(harness.calls.captures.tab, [100]);
+    assert.deepEqual(harness.calls.captures.visible, []);
   });
 });
 
@@ -870,8 +887,8 @@ describe('dedicated window keeps the driven tab selected', () => {
     assert.equal((await harness.browser.tabs.get(100)).active, false);
   });
 
-  it('firefox_screenshot of a non-selected pool tab selects it and captures the visible tab', async () => {
-    const { harness, windowId, backgroundTabId } = await createDedicatedWindow();
+  it('firefox_screenshot of a non-selected pool tab selects it and captures that tab', async () => {
+    const { harness, backgroundTabId } = await createDedicatedWindow();
 
     const screenshot = await harness.command('screenshot', {
       tabId: backgroundTabId,
@@ -882,10 +899,66 @@ describe('dedicated window keeps the driven tab selected', () => {
 
     assert.equal(screenshot.success, true, screenshot.error);
     assert.equal(screenshot.result.tabId, backgroundTabId);
-    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,visible');
+    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,captured');
     assert.deepEqual(harness.calls.tabUpdates, [{ tabId: backgroundTabId, changes: { active: true } }]);
-    assert.deepEqual(harness.calls.captures.visible, [windowId]);
-    assert.deepEqual(harness.calls.captures.tab, []);
+    assert.deepEqual(harness.calls.captures.tab, [backgroundTabId]);
+    assert.deepEqual(harness.calls.captures.visible, []);
+  });
+});
+
+describe('tab creation and page loads', () => {
+  const dedicated = () => createHarness({
+    allowTabCreate: true,
+    allowWindowCreate: true,
+    storage: { adoptCurrentWindow: false, claudezilla: { privateMode: false } },
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('opens one window when two agents make their first createWindow call together', async () => {
+    const harness = dedicated();
+    const [a, b] = await Promise.all([
+      harness.command('createWindow', { url: 'https://example.test/a', agentId: 'agent-a' }),
+      harness.command('createWindow', { url: 'https://example.test/b', agentId: 'agent-b' }),
+    ]);
+
+    assert.equal(a.success, true, a.error);
+    assert.equal(b.success, true, b.error);
+    assert.equal(harness.calls.windowsCreated, 1);
+    const listed = await harness.command('getTabs');
+    assert.deepEqual(
+      structuredClone(listed.result.tabs.map((tab) => tab.tabId)).sort(),
+      [a.result.tabId, b.result.tabId].sort(),
+    );
+  });
+
+  it('answers navigate only once the new page has loaded', async () => {
+    const harness = dedicated();
+    const created = await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+    let answered = false;
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a' })
+      .then((response) => { answered = true; return response; });
+    await settle();
+    const tab = await harness.browser.tabs.get(created.result.tabId);
+
+    // The page being replaced finishing its own load must not count
+    harness.emitStatus(tab, 'complete');
+    await settle();
+    assert.equal(answered, false);
+
+    harness.emitStatus(tab, 'loading');
+    harness.emitStatus(tab, 'complete');
+    assert.equal((await navigated).success, true);
+  });
+
+  it('does not wait for a load on a fragment change', async () => {
+    const harness = dedicated();
+    await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    const response = await harness.command('navigate', { url: 'https://example.test/first#section', agentId: 'agent-a' });
+
+    assert.equal(response.success, true, response.error);
   });
 });
 
@@ -948,8 +1021,7 @@ describe('navigate without tabId', () => {
 });
 
 describe('screenshot sizing', () => {
-  // A 1440x900 CSS viewport on a 2x display, in a dedicated window whose
-  // selected tab is captured with captureVisibleTab.
+  // A 1440x900 CSS viewport on a 2x display, in a dedicated window.
   async function sizedHarness(scroll = {}) {
     const harness = createHarness({
       contentResults: { getViewport: { width: 1440, height: 900, dpr: 2, scrollX: 0, scrollY: 0, ...scroll } },

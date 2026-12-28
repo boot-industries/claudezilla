@@ -57,6 +57,13 @@
 - The focus glow fades in and out; it used to appear and vanish at once. It no longer makes a page
   scroll sideways, and screenshots no longer show it.
 - Page CSS can no longer frame or move the watermark badge. Its artwork is unchanged.
+- The focus glow stays on its element on pages that set CSS `zoom` on `<html>`.
+- `firefox_navigate` and `firefox_create_window` answer once the page has loaded (waiting at most
+  10 s), so the next command no longer fails with `RESTRICTED_PAGE` or `CONTENT_SCRIPT_UNAVAILABLE`.
+- Agents that open their first tab at the same moment now share one window; the others used to be
+  left behind, untracked.
+- `firefox_screenshot` no longer fails with "Screenshot race" when another agent selects a tab while
+  it is capturing.
 - Tool descriptions state that `firefox_press_key` events are synthetic (Enter does not submit a
   form) and that `firefox_evaluate` runs in the extension's isolated context.
 - The popup shows the version from the extension manifest.

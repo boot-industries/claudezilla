@@ -274,8 +274,73 @@ async function resolveTargetTab(targetTab, windowId, agentId, operation) {
 
 restoreAttachedTabs();
 
+// Window/tab creation is serialized: concurrent first createWindow calls would
+// each see no window, open one, and leave all but the last untracked.
+let createWindowLock = Promise.resolve();
+
+const LOAD_TIMEOUT_MS = 10000;
+
+/**
+ * Watch for a page load. Call before starting the navigation; `wait(tabId)`
+ * then resolves once that tab has loaded the new page, so the next command
+ * finds it. It gives up quietly after LOAD_TIMEOUT_MS (a slow page or a
+ * download never completes).
+ * @returns {{wait: (tabId: number) => Promise<void>, stop: () => void}}
+ */
+function watchTabLoad() {
+  const loading = new Set();
+  const loaded = new Set();
+  let waitingFor = null;
+  let finish = null;
+  let timer = null;
+
+  const listener = (tabId, changeInfo, tab) => {
+    if (changeInfo.status === 'loading') {
+      loading.add(tabId);
+    } else if (changeInfo.status === 'complete' && loading.has(tabId) && tab.url !== 'about:blank') {
+      // Without a `loading` first, this is the end of the page being replaced
+      loaded.add(tabId);
+      if (tabId === waitingFor) finish();
+    }
+  };
+  browser.tabs.onUpdated.addListener(listener);
+
+  return {
+    async wait(tabId) {
+      if (loaded.has(tabId)) return;
+      waitingFor = tabId;
+      await new Promise((resolve) => {
+        finish = resolve;
+        timer = setTimeout(resolve, LOAD_TIMEOUT_MS);
+      });
+    },
+    stop() {
+      clearTimeout(timer);
+      browser.tabs.onUpdated.removeListener(listener);
+    },
+  };
+}
+
+/**
+ * Point a tab at `url`, wait for the new page and return the tab
+ * @param {number} tabId
+ * @param {string} url
+ */
+async function navigateTab(tabId, url) {
+  const before = (await browser.tabs.get(tabId)).url ?? '';
+  // A fragment change stays in the same document: nothing loads
+  const sameDocument = url.includes('#') && url.split('#')[0] === before.split('#')[0];
+  const load = sameDocument || url.startsWith('about:') ? null : watchTabLoad();
+  try {
+    await browser.tabs.update(tabId, { url });
+    await load?.wait(tabId);
+  } finally {
+    load?.stop();
+  }
+  return browser.tabs.get(tabId);
+}
+
 // Screenshot mutex - serialize all screenshot requests to prevent collisions
-// (captureVisibleTab only works on visible tab, so we must switch tabs sequentially)
 let screenshotLock = Promise.resolve();
 let screenshotMutexHolder = null;    // { agentId, acquiredAt, operation }
 const MUTEX_BUSY_THRESHOLD_MS = 2500; // Return MUTEX_BUSY if held longer than this
@@ -899,6 +964,8 @@ async function handleCliCommand(message) {
   await restoreAttachedTabs();
   if (dropManagedPoolAttachments()) await persistAttachedTabs();
 
+  let releaseCreateWindow = null;
+  let pageLoad = null;
   try {
     let result;
 
@@ -938,8 +1005,7 @@ async function handleCliCommand(message) {
         // while managed tabs retain their ownership check.
         if (targetTabId) {
           const tabId = await resolveTargetTab(targetTabId, windowId, agentId, 'navigate');
-          await browser.tabs.update(tabId, { url });
-          const tab = await browser.tabs.get(tabId);
+          const tab = await navigateTab(tabId, url);
           result = { tabId, url: tab.url, title: tab.title, navigated: true };
           break;
         }
@@ -950,8 +1016,7 @@ async function handleCliCommand(message) {
         const { tab: currentTab } = await getSession(windowId);
         // The session tab may belong to another agent: same rule as an explicit tabId.
         if (agentId) verifyTabOwnership(currentTab.id, agentId, 'navigate');
-        await browser.tabs.update(currentTab.id, { url });
-        const navigatedTab = await browser.tabs.get(currentTab.id);
+        const navigatedTab = await navigateTab(currentTab.id, url);
         result = { tabId: currentTab.id, url: navigatedTab.url, title: navigatedTab.title, navigated: true };
         break;
       }
@@ -1048,6 +1113,11 @@ async function handleCliCommand(message) {
         let isNewWindow = false;
         let closedTabId = null;
         let privateFallback = false;
+
+        const previousCreate = createWindowLock;
+        createWindowLock = new Promise((resolve) => { releaseCreateWindow = resolve; });
+        await previousCreate;
+        if (url && !url.startsWith('about:')) pageLoad = watchTabLoad();
 
         if (claudezillaWindow) {
           // Window exists - verify it's still valid
@@ -1269,6 +1339,9 @@ async function handleCliCommand(message) {
           message: `Tab ${claudezillaWindow.tabs.length}/${MAX_TABS}${closedTabId ? ' (closed oldest)' : ''}`,
           modeWarning: privateFallback ? 'Private window unavailable (permission not granted in Firefox settings). Fell back to non-private mode. Browsing data will persist.' : undefined
         };
+        // Other agents may create their tabs while this page loads
+        releaseCreateWindow();
+        await pageLoad?.wait(tabId);
         break;
       }
 
@@ -1982,23 +2055,9 @@ async function handleCliCommand(message) {
               if (annResp.success) annotationLabels = annResp.result.labels;
             }
 
-            if (!attachedCapture && targetTabId === selectedTabId) {
-              // The user may have switched tabs while we waited for the page
-              // to settle. captureVisibleTab can only capture the window's
-              // visible tab, so re-check the selection right before capture.
-              const [currentSelected] = await browser.tabs.query({ active: true, windowId: session.windowId });
-              if (currentSelected?.id !== targetTabId) {
-                throw new Error(`Screenshot race: tab ${targetTabId} was switched away during capture`);
-              }
-            }
-
-            // Firefox's captureTab can capture a tab that is not the selected
-            // one, without changing the user's selection. captureVisibleTab
-            // can only capture the window's visible tab, so it is used only
-            // when the target IS the selected tab.
-            const rawDataUrl = (attachedCapture || targetTabId !== selectedTabId)
-              ? await browser.tabs.captureTab(targetTabId, captureOpts)
-              : await browser.tabs.captureVisibleTab(session.windowId, captureOpts);
+            // captureTab, not captureVisibleTab: another agent's command (or
+            // the user) may select a different tab while this one settles.
+            const rawDataUrl = await browser.tabs.captureTab(targetTabId, captureOpts);
 
             // Restore watermark and remove annotations after capture
             await executeInTab(targetTabId, 'showWatermark', {});
@@ -2199,6 +2258,9 @@ async function handleCliCommand(message) {
     } else {
       port.postMessage({ id, success: false, error: error.message || String(error) });
     }
+  } finally {
+    releaseCreateWindow?.();
+    pageLoad?.stop();
   }
 }
 

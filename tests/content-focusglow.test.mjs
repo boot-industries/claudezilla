@@ -11,7 +11,7 @@ const read = (name) => readFileSync(new URL(`../extension/${name}`, import.meta.
 
 const rectOf = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 
-function createHarness({ hostOrigin = [0, 0], scrollWidth = 1000 } = {}) {
+function createHarness({ hostOrigin = [0, 0], scrollWidth = 1000, rootZoom = 1 } = {}) {
   const frames = [];
   const created = [];
   const createElement = () => {
@@ -28,7 +28,7 @@ function createHarness({ hostOrigin = [0, 0], scrollWidth = 1000 } = {}) {
   const window = { scrollX: 0, scrollY: 0, getComputedStyle: () => new Proxy({}, { get: () => '0px' }) };
   const context = vm.createContext({
     window,
-    document: { createElement, documentElement: { appendChild() {}, scrollWidth, scrollHeight: 2000 } },
+    document: { createElement, documentElement: { appendChild() {}, scrollWidth, scrollHeight: 2000, currentCSSZoom: rootZoom } },
     browser: { runtime: { onMessage: { addListener() {} } } },
     console,
     performance: { now: () => 0 },
@@ -42,6 +42,8 @@ function createHarness({ hostOrigin = [0, 0], scrollWidth = 1000 } = {}) {
   context.initFocusglow();
   const frame = created.find((element) => element.className === 'frame');
   return {
+    // Scale the page applies to the pixel values the glow sets
+    drawScale: () => rootZoom * Number(created[0].style.zoom),
     show: (rect) => context.moveFocusTo({ getBoundingClientRect: () => rect() }),
     nextFrame: () => frames.pop()(),
     // Drawn box in viewport coordinates
@@ -68,6 +70,13 @@ describe('focus glow geometry', () => {
     top = 290;
     h.nextFrame();
     assert.deepEqual(h.box(), rectOf(96, 286, 168, 48));
+  });
+
+  it('draws in viewport pixels on a page with CSS zoom on <html>', () => {
+    const h = createHarness({ rootZoom: 1.5 });
+    h.show(() => rectOf(100, 50, 160, 40));
+    assert.equal(h.drawScale(), 1);
+    assert.deepEqual(h.box(), rectOf(96, 46, 168, 48));
   });
 
   it('stays inside the page around a full-width target', () => {
