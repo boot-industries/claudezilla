@@ -10,12 +10,16 @@ const SERVER_JS = new URL('../mcp/server.js', import.meta.url).pathname;
 
 // Fake host: records every command's params and answers from `replies`
 // (command name -> function(params) returning the response body).
-function startFakeHost(replies) {
+// With `withToken: false` it listens without a token file, as a starting host
+// does, until the test calls writeToken().
+function startFakeHost(replies, { withToken = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'clz-tab-'));
-  writeFileSync(join(dir, 'claudezilla-auth.token'), 'x'.repeat(64), { mode: 0o600 });
+  const writeToken = () => writeFileSync(join(dir, 'claudezilla-auth.token'), 'x'.repeat(64), { mode: 0o600 });
+  if (withToken) writeToken();
   const received = [];
   const server = createServer((socket) => {
     let buffer = '';
+    socket.on('error', () => {});
     socket.on('data', (data) => {
       buffer += data;
       const newlineIndex = buffer.indexOf('\n');
@@ -27,7 +31,7 @@ function startFakeHost(replies) {
     });
   });
   return new Promise((resolve) => {
-    server.listen(join(dir, 'claudezilla.sock'), () => resolve({ dir, server, received }));
+    server.listen(join(dir, 'claudezilla.sock'), () => resolve({ dir, server, received, writeToken }));
   });
 }
 
@@ -75,6 +79,25 @@ function startClient(env) {
 }
 
 const tabIdsFor = (host, command) => host.received.filter((r) => r.command === command).map((r) => r.params.tabId);
+
+describe('MCP call to a host that is still starting', { skip: process.platform === 'win32' }, () => {
+  it('waits for the token file of a host that already listens', async () => {
+    const host = await startFakeHost({}, { withToken: false });
+    const client = startClient({ CLAUDEZILLA_IPC_DIR: host.dir });
+    try {
+      await client.init();
+      // Counted from the call, so a slow server start cannot hide the gap.
+      setTimeout(host.writeToken, 300);
+      const response = await client.call('firefox_get_tabs');
+      assert.ok(!response.result.isError, response.result.content?.[0]?.text);
+      assert.ok(host.received.some((r) => r.command === 'getTabs'));
+    } finally {
+      client.close();
+      host.server.close();
+      rmSync(host.dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('MCP current tab per agent', { skip: process.platform === 'win32' }, () => {
   async function withHost(replies, fn) {

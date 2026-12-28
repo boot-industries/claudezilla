@@ -12,6 +12,9 @@ function event() {
     addListener(listener) {
       listeners.push(listener);
     },
+    removeListener(listener) {
+      listeners.splice(listeners.indexOf(listener), 1);
+    },
     emit(...args) {
       return listeners.map((listener) => listener(...args));
     },
@@ -77,6 +80,17 @@ function createHarness({
   const tabsUpdated = event();
   const tabsActivated = event();
   const windowsRemoved = event();
+  // Firefox reports a load as `loading` then `complete`, after the tab call
+  // returns. Tests that control the timing switch `autoLoad` off.
+  const autoLoad = { enabled: true };
+  const emitStatus = (tab, status) => tabsUpdated.emit(tab.id, { status }, { ...tab });
+  const loadPage = (tab) => {
+    if (!autoLoad.enabled) return;
+    setImmediate(() => {
+      emitStatus(tab, 'loading');
+      emitStatus(tab, 'complete');
+    });
+  };
   const responses = new Map();
 
   const port = {
@@ -161,6 +175,7 @@ function createHarness({
         };
         tabs.set(tab.id, tab);
         windows.set(id, { id, incognito: !!options.incognito });
+        if (options.url) loadPage(tab);
         return { ...windows.get(id), tabs: [{ ...tab }] };
       },
       async update() {
@@ -210,6 +225,7 @@ function createHarness({
           }
         }
         tabs.set(id, tab);
+        if (options.url) loadPage(tab);
         return { ...tab };
       },
       async update(tabId, changes) {
@@ -222,6 +238,7 @@ function createHarness({
           }
         }
         Object.assign(tab, changes);
+        if (changes.url) loadPage(tab);
         return { ...tab };
       },
       async remove(tabId) {
@@ -277,7 +294,7 @@ function createHarness({
     return response;
   }
 
-  return { browser, calls, command, storage, tabsRemoved, windowGetStarted };
+  return { browser, calls, command, storage, tabsRemoved, windowGetStarted, autoLoad, emitStatus };
 }
 
 describe('attached user tabs', () => {
@@ -309,6 +326,18 @@ describe('attached user tabs', () => {
     }]);
     assert.equal(harness.calls.tabsCreated, 0);
     assert.equal(harness.calls.windowsCreated, 0);
+  });
+
+  it('redacts sensitive query values when listing all tabs', async () => {
+    const harness = createHarness({
+      tabs: [{
+        id: 42, windowId: 7, url: 'https://example.test/reset?token=abc123&page=2', title: '', active: true, pinned: false, incognito: false,
+      }],
+    });
+    const listed = await harness.command('listAllTabs');
+    const { url } = listed.result.tabs[0];
+    assert.doesNotMatch(url, /abc123/);
+    assert.match(url, /page=2/);
   });
 
   it('shares the attached tab across agents for every tab-targeting command', async () => {
@@ -377,6 +406,44 @@ describe('attached user tabs', () => {
     const afterClose = createHarness({ storage: restored.storage });
     const afterCloseList = await afterClose.command('listAllTabs');
     assert.equal(afterCloseList.result.tabs[0].attached, false);
+  });
+
+  it('lets only the attaching agent detach, and shortens the agent IDs it reports', async () => {
+    const harness = createHarness();
+    const owner = `agent_${'a'.repeat(32)}_1`;
+    const other = `agent_${'b'.repeat(32)}_2`;
+    assert.equal((await harness.command('attachTab', { tabId: 42, agentId: owner })).success, true);
+
+    const refused = await harness.command('detachTab', { tabId: 42, agentId: other });
+    assert.equal(refused.success, false);
+    assert.match(refused.error, /OWNERSHIP/);
+    assert.ok(!refused.error.includes(owner), 'the error discloses the full owner ID');
+
+    const detached = await harness.command('detachTab', { tabId: 42, agentId: owner });
+    assert.equal(detached.result.detached, true);
+  });
+
+  it('refuses to close a window shared by two agents, even without an agent ID', async () => {
+    const tab = (id) => ({
+      id, windowId: 7, url: 'https://example.test/', title: '', active: false, pinned: false, incognito: false,
+    });
+    const harness = createHarness({
+      storage: {
+        claudezillaWindowState: {
+          windowId: 7,
+          tabs: [{ tabId: 42, ownerId: 'agent-a' }, { tabId: 43, ownerId: 'agent-b' }],
+          createdAt: 1,
+          groupId: null,
+          isPrivate: false,
+          adopted: true,
+        },
+      },
+      tabs: [tab(42), tab(43)],
+    });
+    const response = await harness.command('closeWindow', {});
+    assert.equal(response.success, false);
+    assert.match(response.error, /OWNERSHIP/);
+    assert.equal((await harness.browser.tabs.query({})).length, 2);
   });
 
   it('does not reclassify a managed-pool tab as a shared attachment', async () => {
@@ -451,6 +518,78 @@ describe('attached user tabs', () => {
   });
 });
 
+describe('messages from extension pages', () => {
+  const fromPage = { tab: { id: 42 } };
+  const fromPopup = {};
+  const send = (harness, message, sender) => harness.browser.runtime.onMessage.emit(message, sender)[0];
+
+  it('refuses everything but openPopup from a content script', async () => {
+    const harness = createHarness({ allowTabCreate: true });
+    const navigate = await send(harness, { action: 'navigate', params: { url: 'https://evil.test' } }, fromPage);
+    assert.equal(navigate.success, false);
+    assert.match(navigate.error, /not allowed/);
+    assert.equal(harness.calls.tabsCreated, 0);
+    assert.match((await send(harness, { action: 'stopLoop' }, fromPage)).error, /not allowed/);
+
+    assert.equal((await send(harness, { action: 'openPopup' }, fromPage)).success, true);
+  });
+
+  it('refuses openPopup from the popup', async () => {
+    const reply = await send(createHarness(), { action: 'openPopup' }, fromPopup);
+    assert.equal(reply.success, false);
+    assert.match(reply.error, /not allowed/);
+  });
+});
+
+describe('untracked tabs after a background restart', () => {
+  const liveTab = (id) => ({
+    id, windowId: 7, url: 'https://example.test/', title: '', active: false, pinned: false, incognito: false,
+  });
+  const dedicatedWindow = (tabs) => ({
+    claudezillaWindowState: {
+      windowId: 7, tabs, createdAt: 1, groupId: null, isPrivate: false, adopted: false,
+    },
+  });
+
+  it('are unowned, so any agent can close them', async () => {
+    const harness = createHarness({
+      storage: dedicatedWindow([{ tabId: 42, ownerId: 'agent-a' }]),
+      tabs: [liveTab(42), liveTab(43)],
+    });
+    const listed = await harness.command('getTabs');
+    assert.equal(listed.success, true, listed.error);
+    const owners = Object.fromEntries(listed.result.tabs.map((tab) => [tab.tabId, tab.ownerId]));
+    assert.deepEqual(owners, { 42: 'agent-a', 43: 'unknown' });
+
+    const closed = await harness.command('closeTab', { tabId: 43, agentId: 'agent-b' });
+    assert.equal(closed.success, true, closed.error);
+    const refused = await harness.command('closeTab', { tabId: 42, agentId: 'agent-b' });
+    assert.match(refused.error, /OWNERSHIP/);
+  });
+
+  it('recovers tabs an older release saved with an owner nobody matches', async () => {
+    const harness = createHarness({
+      storage: dedicatedWindow([{ tabId: 42, ownerId: 'orphan:pre-restart' }]),
+      tabs: [liveTab(42)],
+    });
+    const closed = await harness.command('closeTab', { tabId: 42, agentId: 'agent-b' });
+    assert.equal(closed.success, true, closed.error);
+  });
+
+  it('are named in the error when the pool is full', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => 40 + i);
+    const harness = createHarness({
+      storage: dedicatedWindow(ids.slice(0, 11).map((tabId) => ({ tabId, ownerId: 'agent-a' }))),
+      tabs: ids.map(liveTab),
+    });
+    const full = await harness.command('createWindow', { url: 'https://example.test/', agentId: 'agent-b' });
+    assert.equal(full.success, false);
+    assert.equal(full.details.code, 'POOL_FULL');
+    assert.deepEqual([...full.details.unownedTabIds], [51]);
+    assert.match(full.details.hint, /unownedTabIds/);
+  });
+});
+
 describe('adopted window tab selection', () => {
   it('does not switch the user\'s selected tab when adding an agent tab to an adopted window', async () => {
     const harness = createHarness({
@@ -514,7 +653,7 @@ describe('adopted window tab selection', () => {
     assert.equal((await harness.browser.tabs.get(42)).active, true);
   });
 
-  it('in a dedicated window, firefox_screenshot still uses captureVisibleTab for the selected tab', async () => {
+  it('in a dedicated window, firefox_screenshot captures the agent tab by ID, so a tab switch cannot abort it', async () => {
     const harness = createHarness({
       tabs: [
         { id: 100, windowId: 7, url: 'https://example.test/agent', title: 'Agent page', active: true, pinned: false, incognito: false },
@@ -541,9 +680,9 @@ describe('adopted window tab selection', () => {
 
     assert.equal(screenshot.success, true, screenshot.error);
     assert.equal(screenshot.result.tabId, 100);
-    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,visible');
-    assert.deepEqual(harness.calls.captures.visible, [7]);
-    assert.deepEqual(harness.calls.captures.tab, []);
+    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,captured');
+    assert.deepEqual(harness.calls.captures.tab, [100]);
+    assert.deepEqual(harness.calls.captures.visible, []);
   });
 });
 
@@ -748,8 +887,8 @@ describe('dedicated window keeps the driven tab selected', () => {
     assert.equal((await harness.browser.tabs.get(100)).active, false);
   });
 
-  it('firefox_screenshot of a non-selected pool tab selects it and captures the visible tab', async () => {
-    const { harness, windowId, backgroundTabId } = await createDedicatedWindow();
+  it('firefox_screenshot of a non-selected pool tab selects it and captures that tab', async () => {
+    const { harness, backgroundTabId } = await createDedicatedWindow();
 
     const screenshot = await harness.command('screenshot', {
       tabId: backgroundTabId,
@@ -760,10 +899,125 @@ describe('dedicated window keeps the driven tab selected', () => {
 
     assert.equal(screenshot.success, true, screenshot.error);
     assert.equal(screenshot.result.tabId, backgroundTabId);
-    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,visible');
+    assert.equal(screenshot.result.dataUrl, 'data:image/png;base64,captured');
     assert.deepEqual(harness.calls.tabUpdates, [{ tabId: backgroundTabId, changes: { active: true } }]);
-    assert.deepEqual(harness.calls.captures.visible, [windowId]);
-    assert.deepEqual(harness.calls.captures.tab, []);
+    assert.deepEqual(harness.calls.captures.tab, [backgroundTabId]);
+    assert.deepEqual(harness.calls.captures.visible, []);
+  });
+});
+
+describe('tab creation and page loads', () => {
+  const dedicated = (options) => createHarness({
+    allowTabCreate: true,
+    allowWindowCreate: true,
+    storage: { adoptCurrentWindow: false, claudezilla: { privateMode: false } },
+    ...options,
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('opens one window when two agents make their first createWindow call together', async () => {
+    const harness = dedicated();
+    const [a, b] = await Promise.all([
+      harness.command('createWindow', { url: 'https://example.test/a', agentId: 'agent-a' }),
+      harness.command('createWindow', { url: 'https://example.test/b', agentId: 'agent-b' }),
+    ]);
+
+    assert.equal(a.success, true, a.error);
+    assert.equal(b.success, true, b.error);
+    assert.equal(harness.calls.windowsCreated, 1);
+    const listed = await harness.command('getTabs');
+    assert.deepEqual(
+      structuredClone(listed.result.tabs.map((tab) => tab.tabId)).sort(),
+      [a.result.tabId, b.result.tabId].sort(),
+    );
+  });
+
+  it('answers navigate only once the new page has loaded', async () => {
+    const harness = dedicated();
+    const created = await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+    let answered = false;
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a' })
+      .then((response) => { answered = true; return response; });
+    await settle();
+    const tab = await harness.browser.tabs.get(created.result.tabId);
+
+    // The page being replaced finishing its own load must not count
+    harness.emitStatus(tab, 'complete');
+    await settle();
+    assert.equal(answered, false);
+
+    harness.emitStatus(tab, 'loading');
+    harness.emitStatus(tab, 'complete');
+    assert.equal((await navigated).success, true);
+  });
+
+  it('does not wait for a load on a fragment change, however the URL is written', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    await harness.command('createWindow', { url: 'https://example.test/', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    // No trailing slash: the same document once parsed
+    const response = await harness.command('navigate', { url: 'https://example.test#section', agentId: 'agent-a' });
+
+    assert.equal(response.success, true, response.error);
+  });
+
+  it('stops waiting for a load before the caller\'s own timeout expires', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a', _timeout: 5000 });
+    await settle();
+    const wait = timers.delays.at(-1);
+    assert.ok(wait <= 4000 && wait > 3000, `load wait was ${wait} ms`);
+    await timers.run();
+    assert.equal((await navigated).success, true);
+  });
+
+  it('stops waiting when the loading tab is closed', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    const created = await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a' });
+    await settle();
+    harness.tabsRemoved.emit(created.result.tabId, {});
+
+    assert.equal((await navigated).success, true);
+  });
+
+  it('captures a tab whose throttled content script never reports that it painted', { timeout: 5000 }, async () => {
+    const harness = dedicated();
+    await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    const send = harness.browser.tabs.sendMessage;
+    harness.browser.tabs.sendMessage = (tabId, message) =>
+      (message.action === 'checkPageReadiness' ? new Promise(() => {}) : send(tabId, message));
+
+    const screenshot = await harness.command('screenshot', { agentId: 'agent-a', format: 'png' });
+
+    assert.equal(screenshot.success, true, screenshot.error);
+  });
+
+  it('lets the next createWindow through when Firefox never settles one', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    const create = harness.browser.windows.create;
+    harness.browser.windows.create = () => {
+      harness.browser.windows.create = create;
+      return new Promise(() => {});
+    };
+
+    harness.command('createWindow', { url: 'https://example.test/stuck', agentId: 'agent-a' });
+    const next = harness.command('createWindow', { url: 'https://example.test/next', agentId: 'agent-b' });
+    await settle();
+    await timers.run();
+
+    assert.equal((await next).success, true);
   });
 });
 
@@ -826,8 +1080,7 @@ describe('navigate without tabId', () => {
 });
 
 describe('screenshot sizing', () => {
-  // A 1440x900 CSS viewport on a 2x display, in a dedicated window whose
-  // selected tab is captured with captureVisibleTab.
+  // A 1440x900 CSS viewport on a 2x display, in a dedicated window.
   async function sizedHarness(scroll = {}) {
     const harness = createHarness({
       contentResults: { getViewport: { width: 1440, height: 900, dpr: 2, scrollX: 0, scrollY: 0, ...scroll } },

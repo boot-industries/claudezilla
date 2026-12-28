@@ -54,12 +54,13 @@ function createContentScriptHarness({ storageDelayMs = 20, initialAllowEvaluate 
     readyState: 'complete',
     head: { appendChild() {}, querySelector() { return null; } },
     body: { appendChild() {}, removeChild() {} },
+    documentElement: { appendChild() {} },
     importNode(node) {
       return node;
     },
     createElement() {
       const elem = {
-        style: {},
+        style: { setProperty() {} },
         dataset: {},
         setAttribute() {},
         getAttribute() { return null; },
@@ -81,13 +82,17 @@ function createContentScriptHarness({ storageDelayMs = 20, initialAllowEvaluate 
       return elem;
     },
   };
+  const windowListeners = new Map();
+  const contentConsole = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
   const windowObj = {
     location: { href: 'https://example.com' },
     innerWidth: 1024,
     innerHeight: 768,
     scrollX: 0,
     scrollY: 0,
-    addEventListener() {},
+    addEventListener(type, listener) {
+      windowListeners.set(type, [...(windowListeners.get(type) ?? []), listener]);
+    },
     removeEventListener() {},
   };
   windowObj.window = windowObj;
@@ -97,13 +102,7 @@ function createContentScriptHarness({ storageDelayMs = 20, initialAllowEvaluate 
     browser,
     window: windowObj,
     document: mockDocument,
-    console: {
-      log() {},
-      warn() {},
-      error() {},
-      info() {},
-      debug() {},
-    },
+    console: contentConsole,
     setInterval,
     clearInterval,
     DOMParser: class {
@@ -122,6 +121,10 @@ function createContentScriptHarness({ storageDelayMs = 20, initialAllowEvaluate 
   vm.runInContext(contentSource, context);
 
   return {
+    console: contentConsole,
+    emitWindowEvent(type, event) {
+      for (const listener of windowListeners.get(type) ?? []) listener(event);
+    },
     sendMessage(message) {
       assert.ok(runtimeListener, 'Runtime message listener was not registered');
       return new Promise((resolve) => {
@@ -133,6 +136,30 @@ function createContentScriptHarness({ storageDelayMs = 20, initialAllowEvaluate 
     },
   };
 }
+
+describe('content.js page error capture', () => {
+  it('captures uncaught errors and rejections without wrapping console', async () => {
+    const harness = createContentScriptHarness({ storageDelayMs: 0 });
+    const consoleBefore = { ...harness.console };
+
+    const first = await harness.sendMessage({ action: 'getConsoleLogs', params: {} });
+    assert.equal(first.success, true, first.error);
+    for (const [name, method] of Object.entries(consoleBefore)) {
+      assert.equal(harness.console[name], method, `console.${name} was replaced`);
+    }
+
+    harness.emitWindowEvent('error', {
+      message: 'boom', filename: 'https://example.com/app.js', lineno: 3, colno: 9,
+    });
+    harness.emitWindowEvent('unhandledrejection', { reason: 'nope' });
+
+    const second = await harness.sendMessage({ action: 'getConsoleLogs', params: {} });
+    assert.deepEqual(Array.from(second.result.logs, (entry) => entry.message), [
+      'Uncaught Error: boom at https://example.com/app.js:3:9',
+      'Unhandled Promise Rejection: nope',
+    ]);
+  });
+});
 
 describe('content.js evaluate settings race', () => {
   it('awaits storage settings before checking evaluate gate on first command', async () => {

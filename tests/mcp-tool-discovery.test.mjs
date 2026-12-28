@@ -14,7 +14,7 @@ function parseResponses(stdout) {
 
 // Sends initialize + tools/list, then `requests`. Resolves as soon as the last
 // request is answered, or after `waitMs` at the latest.
-function runServerRpc(args = [], env = {}, { requests = [], waitMs = 400 } = {}) {
+function runServerRpc(args = [], env = {}, { requests = [], waitMs = 10000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn('node', ['mcp/server.js', ...args], {
       cwd: new URL('../', import.meta.url).pathname,
@@ -172,7 +172,7 @@ describe('mcp server autostart and tool discovery', { skip: isWindows() }, () =>
   it('tools/list never starts the browser and keeps firefox_navigate (fail open)', async () => {
     const { env, marker, cleanup } = autostartEnv();
     try {
-      const { stdout } = await runServerRpc([], env, { waitMs: 5000 });
+      const { stdout } = await runServerRpc([], env, { waitMs: 15000 });
       const listResp = parseResponses(stdout).find(l => l.id === 2);
       assert.ok(listResp, 'Did not receive response for tools/list');
       const toolNames = listResp.result.tools.map(t => t.name);
@@ -192,7 +192,7 @@ describe('mcp server autostart and tool discovery', { skip: isWindows() }, () =>
         method: 'tools/call',
         params: { name: 'firefox_get_tabs', arguments: {} },
       };
-      const { stdout } = await runServerRpc([], env, { requests: [callReq], waitMs: 5000 });
+      const { stdout } = await runServerRpc([], env, { requests: [callReq], waitMs: 15000 });
       const callResp = parseResponses(stdout).find(l => l.id === 3);
       assert.ok(callResp, 'Did not receive response for tools/call');
       // No host comes up, so the call itself fails; the start command still ran.

@@ -227,6 +227,7 @@ async function checkFirstRun() {
     // Show welcome page if not seen AND permission not enabled
     if (!stored.welcomePageSeen && !hasPermission) {
       browser.tabs.create({ url: browser.runtime.getURL('welcome.html') });
+      await browser.storage.local.set({ welcomePageSeen: true });
     }
   } catch (e) {
     console.log('[claudezilla] Could not check first run:', e);
@@ -285,6 +286,7 @@ async function stopLoop() {
 
 // Initialize
 async function init() {
+  document.querySelector('.version').textContent = 'v' + browser.runtime.getManifest().version;
   // IMPORTANT: Attach support link handler FIRST, before any async operations
   // that might fail and prevent this from running
   const supportLink = document.getElementById('supportLink');

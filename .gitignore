@@ -33,8 +33,7 @@ host/run.sh
 # Runtime files
 /tmp/claudezilla.sock
 
-# Lock files (keep root package-lock if added)
-mcp/package-lock.json
+# npm lock files: mcp/package-lock.json is tracked (the installers run npm ci)
 host/package-lock.json
 
 # Private documentation (PREFIX docs for local use only)
@@ -47,3 +46,6 @@ marketing/video/
 # Setup guides with deployment details
 STRIPE_SETUP.md
 IMPLEMENTATION_SUMMARY.md
+
+# Security review notes (local only)
+docs/SECURITY-CONCERNS.md

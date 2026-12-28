@@ -96,11 +96,11 @@ function createPageStateHarness() {
     readyState: 'complete',
     head: { appendChild() {}, querySelector() { return null; } },
     body: { appendChild() {}, removeChild() {} },
-    documentElement: { scrollHeight: 2000 },
+    documentElement: { scrollHeight: 2000, appendChild() {} },
     importNode(node) { return node; },
     createElement() {
       return {
-        style: {},
+        style: { setProperty() {} },
         dataset: {},
         setAttribute() {},
         getAttribute() { return null; },

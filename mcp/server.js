@@ -23,7 +23,8 @@ import { resolve as resolvePath, extname, dirname, basename, join, sep } from 'p
 import { getSocketPath, getAuthTokenPath } from '../host/ipc.js';
 import { requestOverSocket } from './socket-request.js';
 import { createAgentReaper, resolveAgentTimeout } from './agent-reaper.js';
-import { createAutostart, withAutostartDetail } from './autostart.js';
+import { domainAllowed } from './domain-allowlist.js';
+import { createAutostart, probeHostSocket, withAutostartDetail } from './autostart.js';
 
 // Single source of truth for the MCP server version. Reading from
 // package.json at module load keeps the version response in sync with the
@@ -158,15 +159,7 @@ function checkDomainAllowed(agentId, url) {
     }
   }
 
-  const allowed = config.allowedDomains.some(pattern => {
-    if (pattern.startsWith('*.')) {
-      const base = pattern.slice(2).replace(/\./g, '\\.');
-      return new RegExp(`^[^.]+\\.${base}$`).test(hostname) || hostname === pattern.slice(2);
-    }
-    return hostname === pattern;
-  });
-  
-  if (!allowed) {
+  if (!domainAllowed(hostname, config.allowedDomains)) {
     return `DOMAIN_BLOCKED: Navigation to "${hostname}" not allowed. Allowed: [${config.allowedDomains.map(d => `"${d}"`).join(', ')}]`;
   }
   return null;
@@ -310,7 +303,7 @@ async function runDiagnostics() {
   if (socketExists && authTokenExists) {
     try {
       const pingStart = Date.now();
-      const pingResult = await sendCommandOnce('ping', {});
+      const pingResult = await sendCommandOnce('ping', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       const pingLatency = Date.now() - pingStart;
       diagnostics.checks.push({
         name: 'connection_ping',
@@ -337,7 +330,7 @@ async function runDiagnostics() {
   const pingCheck = diagnostics.checks.find(c => c.name === 'connection_ping');
   if (pingCheck?.status === 'ok') {
     try {
-      const versionResult = await sendCommandOnce('version', {});
+      const versionResult = await sendCommandOnce('version', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       diagnostics.checks.push({
         name: 'extension_version',
         status: 'ok',
@@ -353,7 +346,7 @@ async function runDiagnostics() {
 
     // Check 5: Tab pool status
     try {
-      const tabsResult = await sendCommandOnce('getTabs', {});
+      const tabsResult = await sendCommandOnce('getTabs', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       diagnostics.checks.push({
         name: 'tab_pool',
         status: 'ok',
@@ -557,6 +550,29 @@ function buildErrorMessage(errCode, socketPath, authTokenFile) {
   }
 }
 
+// firefox_diagnose and firefox_activate must answer even when the extension does
+// not: without this they wait for the 150 s command default.
+const PROBE_COMMAND_TIMEOUT_MS = 5000;
+
+const AUTH_TOKEN_WAIT_MS = 1000;
+const AUTH_TOKEN_POLL_MS = 50;
+
+/**
+ * Load the auth token, waiting briefly when the host is already listening: it
+ * binds its socket before it writes the token file, so a call right after the
+ * browser started can arrive in between.
+ */
+async function waitForAuthToken() {
+  let token = loadAuthToken();
+  if (token || !(await probeHostSocket(SOCKET_PATH))) return token;
+  const deadline = Date.now() + AUTH_TOKEN_WAIT_MS;
+  while (!token && Date.now() < deadline) {
+    await sleep(AUTH_TOKEN_POLL_MS);
+    token = loadAuthToken();
+  }
+  return token;
+}
+
 /**
  * Send command to Claudezilla via Unix socket (single attempt)
  * SECURITY: Includes auth token read from host-created file
@@ -588,7 +604,7 @@ async function sendCommandOnce(command, params = {}, options = {}) {
   }
 
   // SECURITY: Load auth token on each command (handles host restarts)
-  const authToken = loadAuthToken();
+  const authToken = await waitForAuthToken();
   if (!authToken) {
     const err = new Error(buildErrorMessage('NO_AUTH_TOKEN', SOCKET_PATH, AUTH_TOKEN_FILE));
     err.code = 'NO_AUTH_TOKEN';
@@ -741,7 +757,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_type',
-    description: 'Type text into an input field. Works on background tabs.',
+    description: 'Type text into an input field or a rich-text editor (contenteditable: blank lines become paragraphs; pass html to keep formatting). Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -765,13 +781,17 @@ const TOOLS = [
           type: 'boolean',
           description: 'Whether to clear existing text first (default: true)',
         },
+        html: {
+          type: 'string',
+          description: 'Rich-text editors only (contenteditable): HTML to insert instead of text, keeping bold, italic, links, lists, quotes, headings. Without it, blank lines in text become paragraphs. Allowed: p, br, b/strong, i/em, u, s/strike/del, a (http, https, mailto links), ul, ol, li, blockquote, h1-h6, pre, code. Anything else is unwrapped to its text or dropped.',
+        },
       },
       required: ['text'],
     },
   },
   {
     name: 'firefox_press_key',
-    description: 'Send a keyboard event. Use for Enter, Tab, Escape, arrow keys, or shortcuts (Ctrl+A, etc.). More reliable than clicking for form submission and navigation. Works on background tabs.',
+    description: 'Dispatch keydown/keypress/keyup on an element or the focused element. The events are synthetic: page key handlers run, but browser default actions do not (Enter does not submit a form, Tab does not move focus, characters are not typed). Click the submit button to submit; use firefox_type to enter text. Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -878,7 +898,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_list_all_tabs',
-    description: 'List every open Firefox tab across all windows, including tabs outside the managed Claudezilla pool. Returns tabId, windowId, URL, title, active/pinned/private flags, and pool/attached markers. Use firefox_attach_tab with a returned tabId to drive an existing user tab in place.',
+    description: 'List every open Firefox tab across all windows, including tabs outside the managed Claudezilla pool. Returns tabId, windowId, URL, title, active/pinned/private flags, and pool/attached markers. Use firefox_attach_tab with a returned tabId to drive an existing user tab in place. Sensitive query values in URLs are redacted.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -900,7 +920,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_detach_tab',
-    description: 'Release an attached user tab without closing, moving, navigating, or otherwise changing it.',
+    description: 'Release an attached user tab without closing, moving, navigating, or otherwise changing it. Only the agent that attached the tab can release it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1017,18 +1037,13 @@ const TOOLS = [
   // ===== DEVTOOLS FEATURES =====
   {
     name: 'firefox_get_console',
-    description: 'Get captured console logs from the page. Captures console.log, console.warn, console.error, and uncaught exceptions. Works on background tabs.',
+    description: 'Get uncaught errors and unhandled promise rejections from the page. Capture starts with the first call on a page, so call it once before reproducing a problem. The page\'s own console.* calls are not captured. Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
         tabId: {
           type: 'number',
           description: 'Tab ID (default: your current tab)',
-        },
-        level: {
-          type: 'string',
-          description: 'Filter by log level: log, warn, error, info, debug',
-          enum: ['log', 'warn', 'error', 'info', 'debug'],
         },
         clear: {
           type: 'boolean',
@@ -1077,7 +1092,7 @@ const TOOLS = [
   },
   {
     name: 'firefox_evaluate',
-    description: 'Execute JavaScript in the page context and return the result. Useful for extracting data, checking state, or debugging. Works on background tabs.',
+    description: 'Evaluate a JavaScript expression in the extension\'s isolated content-script context (DOM access, not the page\'s own JS globals) and return the result. Disabled until enabled in the popup. Works on background tabs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1087,7 +1102,7 @@ const TOOLS = [
         },
         expression: {
           type: 'string',
-          description: 'JavaScript expression to evaluate (e.g., "document.title", "window.localStorage.getItem(\'key\')")',
+          description: 'JavaScript expression to evaluate (e.g., "document.title", "document.querySelectorAll(\'a\').length")',
         },
       },
       required: ['expression'],
@@ -1346,11 +1361,11 @@ const TOOLS = [
         allowedDomains: {
           type: 'array',
           items: { type: 'string' },
-          description: 'List of allowed domains for navigation. Supports wildcards: "*.example.com". When set, firefox_navigate and firefox_create_window will block requests to unlisted domains. Pass empty array to clear restriction.',
+          description: 'List of allowed domains for navigation. Supports wildcards: "*.example.com" (example.com and any subdomain depth). When set, firefox_navigate and firefox_create_window will block requests to unlisted domains. Pass empty array to clear restriction.',
         },
         handleConsent: {
           type: 'boolean',
-          description: 'Enable automatic consent handling after navigation (fire-and-forget, 800ms delay)',
+          description: 'Enable automatic consent handling after navigation (fire-and-forget, 600 ms delay)',
         },
       },
     },
@@ -1688,7 +1703,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     // Query current window mode capabilities (non-fatal)
     let windowMode = null;
     try {
-      const modeResponse = await sendCommand('getWindowMode', {});
+      const modeResponse = await sendCommand('getWindowMode', {}, { timeoutMs: PROBE_COMMAND_TIMEOUT_MS });
       if (modeResponse.success) {
         windowMode = modeResponse.result;
       }
@@ -1834,6 +1849,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const OWNERSHIP_COMMANDS = [
       'firefox_create_window',
       'firefox_attach_tab',
+      'firefox_detach_tab',
       'firefox_close_tab',
       'firefox_close_window',
       'firefox_navigate',

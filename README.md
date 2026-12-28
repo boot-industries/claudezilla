@@ -2,7 +2,7 @@
 
 **Browser automation for Claude Code that runs on Firefox** — for systems where Chrome is unavailable, unwelcome, or policy-prohibited.
 
-[![Version](https://img.shields.io/badge/version-0.7.7-blue.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.8-blue.svg)](./CHANGELOG.md)
 
 A Firefox-native MCP server for Claude Code and other MCP agent harnesses. Navigate, automate, screenshot, and extract data on any system that runs Firefox — no Chrome dependency, no Google infrastructure.
 
@@ -42,18 +42,20 @@ cd claudezilla
 
 The installer automatically:
 - Installs the native messaging host
-- Runs `npm install` for MCP dependencies
+- Runs `npm ci` in `mcp/` to install the MCP dependencies from the committed lockfile
 - Registers the MCP server with Claude Code (`claude mcp add --scope user`)
-- Allows the Claudezilla tools in `~/.claude/settings.json` (`firefox_evaluate` is excluded by default — see below; macOS/Linux need `jq` for this step)
+- Allows the Claudezilla tools in `~/.claude/settings.json` (`firefox_evaluate` and `firefox_attach_tab` are excluded by default — see below; macOS/Linux need `jq` for this step)
 - Links the `claudezilla-browser` Agent Skill into `~/.claude/skills` (macOS/Linux)
 
 No manual config required — restart Claude Code and you're ready.
 
-Other agent harnesses (macOS/Linux installers): pass `--target omp|pi|hermes|mercury|all` (default `claude`). `omp` writes `~/.omp/agent/mcp.json`; `pi`, `hermes` and `mercury` print the config to add. These configs set `CLAUDEZILLA_SCREENSHOT_FILES=1`, and the skill is linked into `~/.agents/skills` (`~/.mercury/skills` for Mercury, if it exists). The Windows installer configures Claude Code only.
+Other agent harnesses (macOS/Linux installers): pass `--target omp|pi|hermes|mercury|all` (default `claude`). `omp` registers the server in the default OMP profile (`~/.omp/agent/mcp.json`) **and every named profile** (`~/.omp/profiles/*/agent/mcp.json`) — OMP resolves MCP servers per profile, so each profile you use needs its own registration; pass `--profile <name>` to limit the install to one. `pi`, `hermes` and `mercury` print the config to add. These configs set `CLAUDEZILLA_SCREENSHOT_FILES=1`, and the skill is linked into `~/.agents/skills` (`~/.mercury/skills` for Mercury, if it exists). The Windows installer configures Claude Code only.
+
+Run `install/omp-doctor.sh` at any time to check OMP registration per profile and the native messaging manifest (macOS: `~/Library/Application Support/Mozilla/NativeMessagingHosts/claudezilla.json`; Linux: `~/.mozilla/native-messaging-hosts/claudezilla.json`). It changes nothing; `--strict` exits nonzero when something is missing.
 
 On Linux, when Firefox is found, the installer also sideloads the extension into a headless Firefox profile (`~/.mozilla/firefox/claudezilla-headless`) and writes `start-browser.sh` plus a `claudezilla-browser` systemd user unit (not enabled). Firefox ESR is recommended there: release Firefox may refuse the unsigned build.
 
-`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle.
+`firefox_evaluate` is deliberately not in the allow-list: it runs JavaScript in the page, so it stays behind the extension's own opt-in (**Claudezilla popup → Security → Allow JavaScript evaluation**). To let Claude Code call it, add `"mcp__claudezilla__firefox_evaluate"` to `permissions.allow` in `~/.claude/settings.json` once you have enabled that toggle. `firefox_attach_tab` is not in the allow-list either, so Claude Code asks before an agent drives one of your own tabs.
 
 ## Environment Variables
 
@@ -133,7 +135,7 @@ systemd runs `ExecStop` with the unit's environment. `quitBrowser` replies `{qui
 
 Claudezilla is free and open source. You can support its development with a one-time donation or monthly sponsorship:
 
-- Click the **☕ Buy Me a Coffee** button on the welcome page (opened each time you open the popup while private-window access is off)
+- Click the **☕ Buy Me a Coffee** button on the welcome page (opened the first time you open the popup while private-window access is off)
 - Or use the **☕ Support this project** link in the extension popup
 - Donations are processed securely through Stripe
 
@@ -158,12 +160,12 @@ All 35 tools are listed by default.
 - `firefox_navigate` — Navigate an existing tab (default: your current tab) to a URL
 - `firefox_get_content` — Read visible page text or one element's text (20K chars per call, `offset` paging)
 - `firefox_click` — Click an element by `ref` (from a snapshot or `firefox_find`) or CSS selector
-- `firefox_type` — Type into an input field by `ref` or selector
-- `firefox_press_key` — Keyboard events (Enter, Tab, shortcuts)
+- `firefox_type` — Type into an input field or rich-text editor by `ref` or selector
+- `firefox_press_key` — Synthetic keyboard events: page key handlers run, browser default actions do not (Enter does not submit a form)
 - `firefox_screenshot` — Capture the viewport or a `region`, sized for vision models (`maxEdge`, default 1568 px); supports annotated mode. Set `CLAUDEZILLA_SCREENSHOT_FILES=1` for harnesses that cannot show inline images: each screenshot without an explicit `savePath` is also saved under the temp directory and its `savedPath` is returned.
 - `firefox_get_tabs` / `firefox_close_tab` — Manage tabs
 - `firefox_list_all_tabs` — List all open tabs, including ones not yet under Claudezilla's control
-- `firefox_attach_tab` / `firefox_detach_tab` — Attach to (or release) a tab the user already has open, driving it in place instead of opening a new one
+- `firefox_attach_tab` / `firefox_detach_tab` — Attach to (or release) a tab the user already has open, driving it in place instead of opening a new one (attaching is not pre-approved: Claude Code asks first)
 - `firefox_close_window` — Close the Claudezilla window (refused only when tabs of two or more different agents are open; an adopted user window keeps the window and closes only Claudezilla's tabs)
 - `firefox_resize_window` / `firefox_set_viewport` — Resize a window, or apply a device viewport preset
 
@@ -209,9 +211,9 @@ Claudezilla is designed with security in mind:
 
 - **Command whitelist** — Only predefined actions allowed; `firefox_evaluate` runs arbitrary page JavaScript once you enable it in the popup
 - **Local only** — Communication via Unix socket, or a named pipe on Windows (no network exposure)
-- **Tab ownership** — Pool tabs record the agent that created them; close and navigate are owner-checked, and content commands are checked when a `tabId` is passed (the MCP server passes the agent's current tab automatically once it has one). Attached user tabs are not owner-checked except for close.
+- **Tab ownership** — Pool tabs record the agent that created them; close and navigate are owner-checked, and content commands are checked when a `tabId` is passed (the MCP server passes the agent's current tab automatically once it has one). Attached user tabs are owner-checked only for close and detach.
 - **URL validation** — Blocks dangerous schemes (`javascript:`, `data:`)
-- **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The installers run `npm install` in `mcp/` (npm ignores `pnpm-lock.yaml`); pnpm with its lockfile is used for development and CI.
+- **Supply chain hardened** — `ignore-scripts=true`, pinned direct dependencies, SHA-pinned CI actions, timing-safe auth. The installers run `npm ci` in `mcp/` against the committed `package-lock.json`; pnpm with its lockfile is used for development and CI.
 
 Works in both regular and private Firefox windows. `firefox_navigate` drives pool tabs it created (owner-checked) or tabs attached with `firefox_attach_tab` (not owner-checked).
 
@@ -227,7 +229,7 @@ The extension uses Firefox's [Native Messaging](https://developer.mozilla.org/en
 
 ## Contributing
 
-[Issues](https://github.com/boot-industries/claudezilla/issues) and PRs welcome. See [CLAUDE.md](./CLAUDE.md) for development notes.
+[Issues](https://github.com/boot-industries/claudezilla/issues) and PRs welcome. See [AGENTS.md](./AGENTS.md) for development notes.
 
 ## License
 

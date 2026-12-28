@@ -53,7 +53,6 @@ const RECONNECT_CONFIG = {
 };
 let reconnectAttempt = 0;
 let reconnectTimer = null;
-let lastDisconnectReason = null;
 
 // Session tracking - single window, max 12 tabs
 const MAX_TABS = 12;
@@ -98,10 +97,15 @@ function restoreWindowState() {
       // dedicated (non-adopted) Claudezilla window may absorb untracked tabs as
       // orphans — in an ADOPTED user window every untracked tab is the USER'S.
       const liveIds = new Set(win.tabs.map(t => t.id));
-      const tabs = (saved.tabs || []).filter(t => liveIds.has(t.tabId));
+      // Orphans get owner 'unknown', which any agent may operate and close.
+      // Releases up to 0.7.7 stored 'orphan:pre-restart', which no agent could
+      // match, so those tabs held their pool slots for good: migrate them.
+      const tabs = (saved.tabs || [])
+        .filter(t => liveIds.has(t.tabId))
+        .map(t => (t.ownerId === 'orphan:pre-restart' ? { ...t, ownerId: 'unknown' } : t));
       if (!saved.adopted) {
         for (const t of win.tabs) {
-          if (!tabs.some(x => x.tabId === t.id)) tabs.push({ tabId: t.id, ownerId: 'orphan:pre-restart' });
+          if (!tabs.some(x => x.tabId === t.id)) tabs.push({ tabId: t.id, ownerId: 'unknown' });
         }
       }
       claudezillaWindow = {
@@ -203,8 +207,12 @@ async function attachExistingTab(tabId, ownerId) {
   return tab;
 }
 
-async function detachExistingTab(tabId) {
+async function detachExistingTab(tabId, agentId) {
   const normalizedTabId = Number(tabId);
+  const owner = attachedTabs.get(normalizedTabId)?.ownerId ?? 'unknown';
+  if (owner !== 'unknown' && agentId && owner !== agentId) {
+    throw new Error(`OWNERSHIP: Attached tab ${normalizedTabId} was attached by ${shortAgentId(owner)}. You (${shortAgentId(agentId)}) cannot detach it; attach it yourself to take it over.`);
+  }
   const detached = attachedTabs.delete(normalizedTabId);
   await persistAttachedTabs();
   return detached;
@@ -229,7 +237,7 @@ async function bringToFrontInDedicatedWindow(tabId) {
     if (tab.active || tab.windowId !== claudezillaWindow.windowId) return;
     await browser.tabs.update(tabId, { active: true });
     // Wait (bounded) for the page to report visible and paint, instead of a fixed sleep
-    await executeInTab(tabId, 'awaitVisible', { timeoutMs: 300 }).catch(() => {});
+    await within(500, executeInTab(tabId, 'awaitVisible', { timeoutMs: 300 }).catch(() => {}));
   } catch (e) {
     console.log(`[claudezilla] Could not bring tab ${tabId} to front:`, e.message);
   }
@@ -266,8 +274,104 @@ async function resolveTargetTab(targetTab, windowId, agentId, operation) {
 
 restoreAttachedTabs();
 
+// Window/tab creation is serialized: concurrent first createWindow calls would
+// each see no window, open one, and leave all but the last untracked.
+let createWindowLock = Promise.resolve();
+
+// Firefox never settles windows.create for a window closed before its first
+// paint, so nobody waits longer than this for the call ahead of them.
+const CREATE_LOCK_TIMEOUT_MS = 15000;
+
+/**
+ * Resolve with `promise`, or with undefined after `ms`. For waits a content
+ * script cannot bound itself: Firefox stretches a hidden tab's timers to a
+ * second and more.
+ * @param {number} ms
+ * @param {Promise} promise
+ */
+function within(ms, promise) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+// Longest a screenshot waits for the page to report that it has painted
+const RENDER_WAIT_MS = 500;
+
+const LOAD_TIMEOUT_MS = 10000;
+// A load wait ends this long before the caller's own timeout, to leave time to answer
+const LOAD_REPLY_MARGIN_MS = 1000;
+
+/**
+ * Watch for a page load. Call before starting the navigation; `wait(tabId)`
+ * then resolves once that tab has loaded the new page, so the next command
+ * finds it. It gives up quietly at `deadline` (a slow page or a download never
+ * completes) and at once if the tab is closed.
+ * @param {number} deadline - Epoch ms
+ * @returns {{wait: (tabId: number) => Promise<void>, stop: () => void}}
+ */
+function watchTabLoad(deadline) {
+  const loading = new Set();
+  const done = new Set();
+  let waitingFor = null;
+  let finish = null;
+  let timer = null;
+
+  const settle = (tabId) => {
+    done.add(tabId);
+    if (tabId === waitingFor) finish();
+  };
+  const listener = (tabId, changeInfo, tab) => {
+    if (changeInfo.status === 'loading') {
+      loading.add(tabId);
+    } else if (changeInfo.status === 'complete' && loading.has(tabId) && tab.url !== 'about:blank') {
+      // Without a `loading` first, this is the end of the page being replaced
+      settle(tabId);
+    }
+  };
+  browser.tabs.onUpdated.addListener(listener);
+  browser.tabs.onRemoved.addListener(settle);
+
+  return {
+    async wait(tabId) {
+      if (done.has(tabId)) return;
+      waitingFor = tabId;
+      await new Promise((resolve) => {
+        finish = resolve;
+        timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+      });
+    },
+    stop() {
+      clearTimeout(timer);
+      browser.tabs.onUpdated.removeListener(listener);
+      browser.tabs.onRemoved.removeListener(settle);
+    },
+  };
+}
+
+/**
+ * Point a tab at `url`, wait for the new page and return the tab
+ * @param {number} tabId
+ * @param {string} url
+ * @param {number} deadline - Epoch ms after which to stop waiting
+ */
+async function navigateTab(tabId, url, deadline) {
+  const before = (await browser.tabs.get(tabId)).url ?? '';
+  const target = new URL(url).href;
+  // A fragment change stays in the same document: nothing loads. Compare parsed
+  // URLs, as Firefox does (`http://host#x` is the page `http://host/`).
+  const sameDocument = target.includes('#') && target.split('#')[0] === before.split('#')[0];
+  const load = sameDocument || url.startsWith('about:') ? null : watchTabLoad(deadline);
+  try {
+    await browser.tabs.update(tabId, { url });
+    await load?.wait(tabId);
+  } finally {
+    load?.stop();
+  }
+  return browser.tabs.get(tabId);
+}
+
 // Screenshot mutex - serialize all screenshot requests to prevent collisions
-// (captureVisibleTab only works on visible tab, so we must switch tabs sequentially)
 let screenshotLock = Promise.resolve();
 let screenshotMutexHolder = null;    // { agentId, acquiredAt, operation }
 const MUTEX_BUSY_THRESHOLD_MS = 2500; // Return MUTEX_BUSY if held longer than this
@@ -316,6 +420,9 @@ function redactSensitiveUrl(url) {
   }
 }
 
+// Error strings reach other agents: a full ID would let them act as its owner.
+const shortAgentId = (id) => (typeof id === 'string' && id.length > 12 ? `${id.slice(0, 12)}...` : String(id));
+
 /**
  * SECURITY: Validate URL scheme before navigation
  * Prevents javascript:, data: injection attacks
@@ -350,7 +457,7 @@ function verifyTabOwnership(tabId, agentId, operation) {
   // Allow operations on tabs with 'unknown' owner (legacy compatibility)
   // But if both have IDs and they don't match, deny
   if (tabEntry.ownerId !== 'unknown' && agentId && tabEntry.ownerId !== agentId) {
-    throw new Error(`OWNERSHIP: Cannot ${operation} tab ${tabId} (owned by ${tabEntry.ownerId}, you are ${agentId})`);
+    throw new Error(`OWNERSHIP: Cannot ${operation} tab ${tabId} (owned by ${shortAgentId(tabEntry.ownerId)}, you are ${shortAgentId(agentId)})`);
   }
   return tabEntry;
 }
@@ -518,7 +625,7 @@ async function waitForPageReady(tabId, options = {}) {
     log('already_idle');
     // Still do render check for paint settlement
     try {
-      const readiness = await executeInTab(tabId, 'checkPageReadiness', {});
+      const readiness = await within(RENDER_WAIT_MS, executeInTab(tabId, 'checkPageReadiness', {}));
       log('render_settled', readiness);
     } catch (e) {
       log('render_check_failed', { error: e.message });
@@ -574,7 +681,7 @@ async function waitForPageReady(tabId, options = {}) {
 
   // Phase 3: Render frame settlement (via content script)
   try {
-    const readiness = await executeInTab(tabId, 'checkPageReadiness', {});
+    const readiness = await within(RENDER_WAIT_MS, executeInTab(tabId, 'checkPageReadiness', {}));
     log('render_settled', readiness);
   } catch (e) {
     log('render_check_failed', { error: e.message });
@@ -621,7 +728,6 @@ function connect() {
       const error = p?.error?.message || 'Unknown disconnect reason';
       console.log('[claudezilla] Disconnected from host:', error);
       port = null;
-      lastDisconnectReason = error;
 
       // Reject all pending requests + cancel their timeout closures so the
       // background page doesn't carry orphaned timers across reconnect cycles.
@@ -645,7 +751,6 @@ function connect() {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    lastDisconnectReason = null;
     console.log('[claudezilla] Connected to native host');
   } catch (error) {
     console.error('[claudezilla] Failed to connect:', error);
@@ -687,19 +792,6 @@ function scheduleReconnect() {
       connect();
     }
   }, delay);
-}
-
-/**
- * Get connection status for popup/diagnostics
- */
-function getConnectionStatus() {
-  return {
-    connected: !!port,
-    reconnectAttempt,
-    maxReconnectAttempts: RECONNECT_CONFIG.maxAttempts,
-    lastDisconnectReason,
-    reconnectScheduled: !!reconnectTimer,
-  };
 }
 
 /**
@@ -903,6 +995,9 @@ async function handleCliCommand(message) {
   await restoreAttachedTabs();
   if (dropManagedPoolAttachments()) await persistAttachedTabs();
 
+  const loadDeadline = Date.now() + Math.min(LOAD_TIMEOUT_MS, (params._timeout || Infinity) - LOAD_REPLY_MARGIN_MS);
+  let releaseCreateWindow = null;
+  let pageLoad = null;
   try {
     let result;
 
@@ -942,8 +1037,7 @@ async function handleCliCommand(message) {
         // while managed tabs retain their ownership check.
         if (targetTabId) {
           const tabId = await resolveTargetTab(targetTabId, windowId, agentId, 'navigate');
-          await browser.tabs.update(tabId, { url });
-          const tab = await browser.tabs.get(tabId);
+          const tab = await navigateTab(tabId, url, loadDeadline);
           result = { tabId, url: tab.url, title: tab.title, navigated: true };
           break;
         }
@@ -954,8 +1048,7 @@ async function handleCliCommand(message) {
         const { tab: currentTab } = await getSession(windowId);
         // The session tab may belong to another agent: same rule as an explicit tabId.
         if (agentId) verifyTabOwnership(currentTab.id, agentId, 'navigate');
-        await browser.tabs.update(currentTab.id, { url });
-        const navigatedTab = await browser.tabs.get(currentTab.id);
+        const navigatedTab = await navigateTab(currentTab.id, url, loadDeadline);
         result = { tabId: currentTab.id, url: navigatedTab.url, title: navigatedTab.title, navigated: true };
         break;
       }
@@ -1004,7 +1097,7 @@ async function handleCliCommand(message) {
           tabs: allTabs.map((tab) => ({
             tabId: tab.id,
             windowId: tab.windowId,
-            url: tab.url,
+            url: redactSensitiveUrl(tab.url),
             title: tab.title,
             active: tab.active,
             pinned: tab.pinned,
@@ -1031,9 +1124,9 @@ async function handleCliCommand(message) {
       }
 
       case 'detachTab': {
-        const { tabId } = params;
+        const { tabId, agentId } = params;
         if (tabId === undefined || tabId === null) throw new Error('tabId is required');
-        result = { detached: await detachExistingTab(tabId), tabId: Number(tabId) };
+        result = { detached: await detachExistingTab(tabId, agentId), tabId: Number(tabId) };
         break;
       }
 
@@ -1052,6 +1145,13 @@ async function handleCliCommand(message) {
         let isNewWindow = false;
         let closedTabId = null;
         let privateFallback = false;
+
+        const previousCreate = createWindowLock;
+        createWindowLock = new Promise((resolve) => { releaseCreateWindow = resolve; });
+        let lockTimer;
+        await Promise.race([previousCreate, new Promise((resolve) => { lockTimer = setTimeout(resolve, CREATE_LOCK_TIMEOUT_MS); })]);
+        clearTimeout(lockTimer);
+        if (url && !url.startsWith('about:')) pageLoad = watchTabLoad(loadDeadline);
 
         if (claudezillaWindow) {
           // Window exists - verify it's still valid
@@ -1132,13 +1232,20 @@ async function handleCliCommand(message) {
                   .filter(([_, r]) => now <= r.expiresAt)
                   .map(([id, r]) => `${id.slice(0, 12)}... (${Math.round((r.expiresAt - now) / 1000)}s left)`);
 
+                const unownedTabIds = claudezillaWindow.tabs
+                  .filter(t => t.ownerId === 'unknown')
+                  .map(t => t.tabId);
+
                 throw {
                   code: 'POOL_FULL',
                   message: `Tab pool full (${MAX_TABS}/${MAX_TABS}). You have no tabs to evict.`,
                   tabPool: `${claudezillaWindow.tabs.length}/${MAX_TABS}`,
                   ownerBreakdown: breakdown,
                   activeReservations: activeReservations.length > 0 ? activeReservations : undefined,
-                  hint: 'Use firefox_request_tab_space to queue a slot request. Agents with >4 tabs will be notified.'
+                  unownedTabIds: unownedTabIds.length > 0 ? unownedTabIds : undefined,
+                  hint: unownedTabIds.length > 0
+                    ? 'Unowned tabs can be closed by any agent: call firefox_close_tab with one of unownedTabIds. Otherwise use firefox_request_tab_space to queue a slot request.'
+                    : 'Use firefox_request_tab_space to queue a slot request. Agents with >4 tabs will be notified.'
                 };
               }
             }
@@ -1266,6 +1373,11 @@ async function handleCliCommand(message) {
           message: `Tab ${claudezillaWindow.tabs.length}/${MAX_TABS}${closedTabId ? ' (closed oldest)' : ''}`,
           modeWarning: privateFallback ? 'Private window unavailable (permission not granted in Firefox settings). Fell back to non-private mode. Browsing data will persist.' : undefined
         };
+        // Save before the load wait: a reload during it must still find the window
+        persistWindowState();
+        // Other agents may create their tabs while this page loads
+        releaseCreateWindow();
+        await pageLoad?.wait(tabId);
         break;
       }
 
@@ -1289,7 +1401,7 @@ async function handleCliCommand(message) {
         if (isAttachedTab(closeTabId)) {
           const att = attachedTabs.get(closeTabId);
           if (att.ownerId !== 'unknown' && att.ownerId !== agentId) {
-            throw new Error(`OWNERSHIP: Attached tab ${closeTabId} was attached by ${att.ownerId}. You (${agentId}) cannot close it.`);
+            throw new Error(`OWNERSHIP: Attached tab ${closeTabId} was attached by ${shortAgentId(att.ownerId)}. You (${shortAgentId(agentId)}) cannot close it.`);
           }
           attachedTabs.delete(closeTabId);
           await persistAttachedTabs();
@@ -1312,7 +1424,7 @@ async function handleCliCommand(message) {
         // Note: 'unknown' ownership allows any agent to close (legacy tabs created without agentId)
         // This is intentional for backward compatibility, but new tabs always have agentId
         if (tabEntry.ownerId !== 'unknown' && tabEntry.ownerId !== agentId) {
-          throw new Error(`OWNERSHIP: Tab ${closeTabId} was created by ${tabEntry.ownerId}. You (${agentId}) cannot close another agent's tab.`);
+          throw new Error(`OWNERSHIP: Tab ${closeTabId} was created by ${shortAgentId(tabEntry.ownerId)}. You (${shortAgentId(agentId)}) cannot close another agent's tab.`);
         }
 
         // Remove from tracking
@@ -1637,14 +1749,13 @@ async function handleCliCommand(message) {
           throw new Error('No Claudezilla window to close');
         }
 
-        // SECURITY: Check if agent owns all tabs or if there are no other owners
+        // SECURITY: Refuse while two or more agents have tabs open. This also
+        // holds for a socket client that sends no agent ID.
         const tabOwners = new Set(claudezillaWindow.tabs.map(t => t.ownerId).filter(o => o !== 'unknown'));
-        const hasMultipleOwners = tabOwners.size > 1;
-        const isOnlyOwner = tabOwners.size === 0 || (tabOwners.size === 1 && tabOwners.has(agentId));
 
-        if (hasMultipleOwners && !isOnlyOwner && agentId) {
+        if (tabOwners.size > 1) {
           const otherOwners = [...tabOwners].filter(o => o !== agentId);
-          throw new Error(`OWNERSHIP: Cannot close window - other agents have tabs open: ${otherOwners.join(', ')}. Use firefox_close_tab to close your own tabs.`);
+          throw new Error(`OWNERSHIP: Cannot close window - other agents have tabs open: ${otherOwners.map(shortAgentId).join(', ')}. Use firefox_close_tab to close your own tabs.`);
         }
 
         const winId = claudezillaWindow.windowId;
@@ -1980,23 +2091,9 @@ async function handleCliCommand(message) {
               if (annResp.success) annotationLabels = annResp.result.labels;
             }
 
-            if (!attachedCapture && targetTabId === selectedTabId) {
-              // The user may have switched tabs while we waited for the page
-              // to settle. captureVisibleTab can only capture the window's
-              // visible tab, so re-check the selection right before capture.
-              const [currentSelected] = await browser.tabs.query({ active: true, windowId: session.windowId });
-              if (currentSelected?.id !== targetTabId) {
-                throw new Error(`Screenshot race: tab ${targetTabId} was switched away during capture`);
-              }
-            }
-
-            // Firefox's captureTab can capture a tab that is not the selected
-            // one, without changing the user's selection. captureVisibleTab
-            // can only capture the window's visible tab, so it is used only
-            // when the target IS the selected tab.
-            const rawDataUrl = (attachedCapture || targetTabId !== selectedTabId)
-              ? await browser.tabs.captureTab(targetTabId, captureOpts)
-              : await browser.tabs.captureVisibleTab(session.windowId, captureOpts);
+            // captureTab, not captureVisibleTab: another agent's command (or
+            // the user) may select a different tab while this one settles.
+            const rawDataUrl = await browser.tabs.captureTab(targetTabId, captureOpts);
 
             // Restore watermark and remove annotations after capture
             await executeInTab(targetTabId, 'showWatermark', {});
@@ -2197,17 +2294,29 @@ async function handleCliCommand(message) {
     } else {
       port.postMessage({ id, success: false, error: error.message || String(error) });
     }
+  } finally {
+    releaseCreateWindow?.();
+    pageLoad?.stop();
   }
 }
+
+// SECURITY: a content script runs next to untrusted page content, so it may
+// only ask for the popup. The popup itself has no sender.tab.
+const CONTENT_SCRIPT_ACTIONS = new Set(['openPopup']);
+const POPUP_ACTIONS = new Set(['ping', 'version', 'getLoopState', 'stopLoop']);
 
 /**
  * Handle messages from content scripts or popup
  * Firefox requires returning a Promise for async responses
  */
 browser.runtime.onMessage.addListener((message, sender) => {
-  const { action, params } = message;
+  const { action } = message;
 
   console.log('[claudezilla] Message from', sender.tab ? `tab ${sender.tab.id}` : 'popup', ':', message);
+
+  if (!(sender.tab ? CONTENT_SCRIPT_ACTIONS : POPUP_ACTIONS).has(action)) {
+    return Promise.resolve({ success: false, error: `Action not allowed: ${action}` });
+  }
 
   // Return a Promise for Firefox
   return (async () => {
@@ -2223,10 +2332,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
           result = await sendToHost('version');
           break;
 
-        case 'getConnectionStatus':
-          result = getConnectionStatus();
-          break;
-
         // Loop/concentration commands - forward to native host
         case 'getLoopState':
           result = await sendToHost('getLoopState');
@@ -2234,10 +2339,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
 
         case 'stopLoop':
           result = await sendToHost('stopLoop');
-          break;
-
-        case 'startLoop':
-          result = await sendToHost('startLoop', params);
           break;
 
         case 'openPopup':
@@ -2252,49 +2353,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
             result = { opened: false, reason: 'openPopup not supported in this context' };
           }
           break;
-
-        case 'navigate': {
-          const { url } = params;
-          const tab = await browser.tabs.create({ url });
-          result = { tabId: tab.id, url };
-          break;
-        }
-
-        case 'getActiveTab': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          result = tab ? { tabId: tab.id, url: tab.url, title: tab.title } : null;
-          break;
-        }
-
-        case 'getContent': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          if (!tab) throw new Error('No active tab');
-          result = await executeInTab(tab.id, 'getContent', params);
-          break;
-        }
-
-        case 'click': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          if (!tab) throw new Error('No active tab');
-          result = await executeInTab(tab.id, 'click', params);
-          break;
-        }
-
-        case 'type': {
-          const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-          if (!tab) throw new Error('No active tab');
-          result = await executeInTab(tab.id, 'type', params);
-          break;
-        }
-
-        case 'screenshot': {
-          const dataUrl = await browser.tabs.captureVisibleTab(null, { format: 'png' });
-          result = { dataUrl };
-          break;
-        }
-
-        default:
-          throw new Error(`Unknown action: ${action}`);
       }
 
       return { success: true, result };

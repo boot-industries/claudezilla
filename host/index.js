@@ -12,7 +12,7 @@
  * - No arbitrary code execution
  */
 
-import { readMessage, sendMessage } from './protocol.js';
+import { readMessage, sendMessage, MAX_INBOUND_BYTES } from './protocol.js';
 import { unlinkSync, existsSync, writeFileSync, readFileSync } from 'fs';
 import { createServer } from 'net';
 import { randomUUID, randomBytes, timingSafeEqual } from 'crypto';
@@ -356,6 +356,20 @@ function handleCliCommand(command, params, authToken, callback, socketRequests) 
 }
 
 /**
+ * Answer a pending CLI request and clear its timer.
+ * @returns {boolean} Whether a request with this ID was pending
+ */
+function settlePendingRequest(id, response) {
+  const callback = pendingCliRequests.get(id);
+  if (!callback) return false;
+  pendingCliRequests.delete(id);
+  clearTimeout(pendingRequestTimers.get(id));
+  pendingRequestTimers.delete(id);
+  callback(response);
+  return true;
+}
+
+/**
  * Handle message from extension (via native messaging stdin)
  */
 function handleExtensionMessage(message) {
@@ -365,14 +379,7 @@ function handleExtensionMessage(message) {
 
   // If this is a response to a CLI request (has success field), route it back
   if (id && pendingCliRequests.has(id) && success !== undefined) {
-    const callback = pendingCliRequests.get(id);
-    pendingCliRequests.delete(id);
-    const timer = pendingRequestTimers.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      pendingRequestTimers.delete(id);
-    }
-    callback({ success, result, error });
+    settlePendingRequest(id, { success, result, error });
     return;
   }
 
@@ -515,6 +522,17 @@ function startSocketServer() {
 }
 
 /**
+ * Error text for the caller whose response frame was skipped
+ */
+function describeBadFrame(error) {
+  if (error.code === 'MESSAGE_TOO_LARGE') {
+    return `RESPONSE_TOO_LARGE: the extension's reply was ${error.messageLength} bytes; the host accepts at most ${MAX_INBOUND_BYTES}. ` +
+      'Narrow the request: scope it with ref or selector, lower maxLength or maxResults, or leave out includeHtml.';
+  }
+  return 'Invalid response from extension (malformed JSON)';
+}
+
+/**
  * Main message loop for native messaging
  */
 async function startNativeMessaging() {
@@ -533,7 +551,11 @@ async function startNativeMessaging() {
       handleExtensionMessage(message);
     } catch (error) {
       log('Native messaging error:', error.message);
-      break;
+      if (!error.recoverable) break;
+      // The bad frame was consumed: fail only the request it answered.
+      if (error.requestId) {
+        settlePendingRequest(error.requestId, { success: false, error: describeBadFrame(error) });
+      }
     }
   }
 }

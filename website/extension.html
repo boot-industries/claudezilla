@@ -271,7 +271,7 @@
         </div>
         <div class="version-badge">
           <span class="new">NEW</span>
-          <span>v0.7.7 — element refs and find, vision-sized screenshots, full tool catalog by default</span>
+          <span>v0.7.8 — rich-text typing, sturdier host and tab pool, per-profile OMP install</span>
         </div>
       </div>
       <div class="hero-visual">
@@ -453,8 +453,9 @@ cd claudezilla
           <p style="margin-top: 16px; color: var(--text-secondary); font-size: 14px;">
             Replace <code>/path/to/claudezilla</code> with the actual path where you cloned the repo.
             The installer writes the full tool list (see <code>install/claude-permissions.json</code>).
-            <code>firefox_evaluate</code> is not on it — add it by hand if you turn on JavaScript
-            evaluation in the extension.
+            Two tools are not on it: <code>firefox_evaluate</code> (add it by hand if you turn on
+            JavaScript evaluation in the extension) and <code>firefox_attach_tab</code>, so Claude Code
+            asks before an agent drives one of your own tabs.
           </p>
         </div>
       </div>
@@ -547,8 +548,9 @@ cd claudezilla
           If Claude asks for permission on every tool call, ensure the tool name
           (for example <code>mcp__claudezilla__firefox_click</code>) is in your
           <code>~/.claude/settings.json</code> allow list. The installer writes the full list.
-          <code>firefox_evaluate</code> is never on it — add it by hand if you enable
-          JavaScript evaluation in the extension.
+          Two tools are never on it: <code>firefox_evaluate</code> (add it by hand if you enable
+          JavaScript evaluation in the extension) and <code>firefox_attach_tab</code>, so Claude Code
+          asks before an agent drives one of your own tabs.
         </p>
       </div>
     </section>
