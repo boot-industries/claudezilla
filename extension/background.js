@@ -237,7 +237,7 @@ async function bringToFrontInDedicatedWindow(tabId) {
     if (tab.active || tab.windowId !== claudezillaWindow.windowId) return;
     await browser.tabs.update(tabId, { active: true });
     // Wait (bounded) for the page to report visible and paint, instead of a fixed sleep
-    await executeInTab(tabId, 'awaitVisible', { timeoutMs: 300 }).catch(() => {});
+    await within(500, executeInTab(tabId, 'awaitVisible', { timeoutMs: 300 }).catch(() => {}));
   } catch (e) {
     console.log(`[claudezilla] Could not bring tab ${tabId} to front:`, e.message);
   }
@@ -278,45 +278,73 @@ restoreAttachedTabs();
 // each see no window, open one, and leave all but the last untracked.
 let createWindowLock = Promise.resolve();
 
+// Firefox never settles windows.create for a window closed before its first
+// paint, so nobody waits longer than this for the call ahead of them.
+const CREATE_LOCK_TIMEOUT_MS = 15000;
+
+/**
+ * Resolve with `promise`, or with undefined after `ms`. For waits a content
+ * script cannot bound itself: Firefox stretches a hidden tab's timers to a
+ * second and more.
+ * @param {number} ms
+ * @param {Promise} promise
+ */
+function within(ms, promise) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+// Longest a screenshot waits for the page to report that it has painted
+const RENDER_WAIT_MS = 500;
+
 const LOAD_TIMEOUT_MS = 10000;
+// A load wait ends this long before the caller's own timeout, to leave time to answer
+const LOAD_REPLY_MARGIN_MS = 1000;
 
 /**
  * Watch for a page load. Call before starting the navigation; `wait(tabId)`
  * then resolves once that tab has loaded the new page, so the next command
- * finds it. It gives up quietly after LOAD_TIMEOUT_MS (a slow page or a
- * download never completes).
+ * finds it. It gives up quietly at `deadline` (a slow page or a download never
+ * completes) and at once if the tab is closed.
+ * @param {number} deadline - Epoch ms
  * @returns {{wait: (tabId: number) => Promise<void>, stop: () => void}}
  */
-function watchTabLoad() {
+function watchTabLoad(deadline) {
   const loading = new Set();
-  const loaded = new Set();
+  const done = new Set();
   let waitingFor = null;
   let finish = null;
   let timer = null;
 
+  const settle = (tabId) => {
+    done.add(tabId);
+    if (tabId === waitingFor) finish();
+  };
   const listener = (tabId, changeInfo, tab) => {
     if (changeInfo.status === 'loading') {
       loading.add(tabId);
     } else if (changeInfo.status === 'complete' && loading.has(tabId) && tab.url !== 'about:blank') {
       // Without a `loading` first, this is the end of the page being replaced
-      loaded.add(tabId);
-      if (tabId === waitingFor) finish();
+      settle(tabId);
     }
   };
   browser.tabs.onUpdated.addListener(listener);
+  browser.tabs.onRemoved.addListener(settle);
 
   return {
     async wait(tabId) {
-      if (loaded.has(tabId)) return;
+      if (done.has(tabId)) return;
       waitingFor = tabId;
       await new Promise((resolve) => {
         finish = resolve;
-        timer = setTimeout(resolve, LOAD_TIMEOUT_MS);
+        timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
       });
     },
     stop() {
       clearTimeout(timer);
       browser.tabs.onUpdated.removeListener(listener);
+      browser.tabs.onRemoved.removeListener(settle);
     },
   };
 }
@@ -325,12 +353,15 @@ function watchTabLoad() {
  * Point a tab at `url`, wait for the new page and return the tab
  * @param {number} tabId
  * @param {string} url
+ * @param {number} deadline - Epoch ms after which to stop waiting
  */
-async function navigateTab(tabId, url) {
+async function navigateTab(tabId, url, deadline) {
   const before = (await browser.tabs.get(tabId)).url ?? '';
-  // A fragment change stays in the same document: nothing loads
-  const sameDocument = url.includes('#') && url.split('#')[0] === before.split('#')[0];
-  const load = sameDocument || url.startsWith('about:') ? null : watchTabLoad();
+  const target = new URL(url).href;
+  // A fragment change stays in the same document: nothing loads. Compare parsed
+  // URLs, as Firefox does (`http://host#x` is the page `http://host/`).
+  const sameDocument = target.includes('#') && target.split('#')[0] === before.split('#')[0];
+  const load = sameDocument || url.startsWith('about:') ? null : watchTabLoad(deadline);
   try {
     await browser.tabs.update(tabId, { url });
     await load?.wait(tabId);
@@ -594,7 +625,7 @@ async function waitForPageReady(tabId, options = {}) {
     log('already_idle');
     // Still do render check for paint settlement
     try {
-      const readiness = await executeInTab(tabId, 'checkPageReadiness', {});
+      const readiness = await within(RENDER_WAIT_MS, executeInTab(tabId, 'checkPageReadiness', {}));
       log('render_settled', readiness);
     } catch (e) {
       log('render_check_failed', { error: e.message });
@@ -650,7 +681,7 @@ async function waitForPageReady(tabId, options = {}) {
 
   // Phase 3: Render frame settlement (via content script)
   try {
-    const readiness = await executeInTab(tabId, 'checkPageReadiness', {});
+    const readiness = await within(RENDER_WAIT_MS, executeInTab(tabId, 'checkPageReadiness', {}));
     log('render_settled', readiness);
   } catch (e) {
     log('render_check_failed', { error: e.message });
@@ -964,6 +995,7 @@ async function handleCliCommand(message) {
   await restoreAttachedTabs();
   if (dropManagedPoolAttachments()) await persistAttachedTabs();
 
+  const loadDeadline = Date.now() + Math.min(LOAD_TIMEOUT_MS, (params._timeout || Infinity) - LOAD_REPLY_MARGIN_MS);
   let releaseCreateWindow = null;
   let pageLoad = null;
   try {
@@ -1005,7 +1037,7 @@ async function handleCliCommand(message) {
         // while managed tabs retain their ownership check.
         if (targetTabId) {
           const tabId = await resolveTargetTab(targetTabId, windowId, agentId, 'navigate');
-          const tab = await navigateTab(tabId, url);
+          const tab = await navigateTab(tabId, url, loadDeadline);
           result = { tabId, url: tab.url, title: tab.title, navigated: true };
           break;
         }
@@ -1016,7 +1048,7 @@ async function handleCliCommand(message) {
         const { tab: currentTab } = await getSession(windowId);
         // The session tab may belong to another agent: same rule as an explicit tabId.
         if (agentId) verifyTabOwnership(currentTab.id, agentId, 'navigate');
-        const navigatedTab = await navigateTab(currentTab.id, url);
+        const navigatedTab = await navigateTab(currentTab.id, url, loadDeadline);
         result = { tabId: currentTab.id, url: navigatedTab.url, title: navigatedTab.title, navigated: true };
         break;
       }
@@ -1116,8 +1148,10 @@ async function handleCliCommand(message) {
 
         const previousCreate = createWindowLock;
         createWindowLock = new Promise((resolve) => { releaseCreateWindow = resolve; });
-        await previousCreate;
-        if (url && !url.startsWith('about:')) pageLoad = watchTabLoad();
+        let lockTimer;
+        await Promise.race([previousCreate, new Promise((resolve) => { lockTimer = setTimeout(resolve, CREATE_LOCK_TIMEOUT_MS); })]);
+        clearTimeout(lockTimer);
+        if (url && !url.startsWith('about:')) pageLoad = watchTabLoad(loadDeadline);
 
         if (claudezillaWindow) {
           // Window exists - verify it's still valid
@@ -1339,6 +1373,8 @@ async function handleCliCommand(message) {
           message: `Tab ${claudezillaWindow.tabs.length}/${MAX_TABS}${closedTabId ? ' (closed oldest)' : ''}`,
           modeWarning: privateFallback ? 'Private window unavailable (permission not granted in Firefox settings). Fell back to non-private mode. Browsing data will persist.' : undefined
         };
+        // Save before the load wait: a reload during it must still find the window
+        persistWindowState();
         // Other agents may create their tabs while this page loads
         releaseCreateWindow();
         await pageLoad?.wait(tabId);

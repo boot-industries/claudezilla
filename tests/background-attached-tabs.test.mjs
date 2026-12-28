@@ -907,10 +907,11 @@ describe('dedicated window keeps the driven tab selected', () => {
 });
 
 describe('tab creation and page loads', () => {
-  const dedicated = () => createHarness({
+  const dedicated = (options) => createHarness({
     allowTabCreate: true,
     allowWindowCreate: true,
     storage: { adoptCurrentWindow: false, claudezilla: { privateMode: false } },
+    ...options,
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -951,14 +952,72 @@ describe('tab creation and page loads', () => {
     assert.equal((await navigated).success, true);
   });
 
-  it('does not wait for a load on a fragment change', async () => {
-    const harness = dedicated();
+  it('does not wait for a load on a fragment change, however the URL is written', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    await harness.command('createWindow', { url: 'https://example.test/', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    // No trailing slash: the same document once parsed
+    const response = await harness.command('navigate', { url: 'https://example.test#section', agentId: 'agent-a' });
+
+    assert.equal(response.success, true, response.error);
+  });
+
+  it('stops waiting for a load before the caller\'s own timeout expires', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
     await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
     harness.autoLoad.enabled = false;
 
-    const response = await harness.command('navigate', { url: 'https://example.test/first#section', agentId: 'agent-a' });
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a', _timeout: 5000 });
+    await settle();
+    const wait = timers.delays.at(-1);
+    assert.ok(wait <= 4000 && wait > 3000, `load wait was ${wait} ms`);
+    await timers.run();
+    assert.equal((await navigated).success, true);
+  });
 
-    assert.equal(response.success, true, response.error);
+  it('stops waiting when the loading tab is closed', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    const created = await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    harness.autoLoad.enabled = false;
+
+    const navigated = harness.command('navigate', { url: 'https://example.test/next', agentId: 'agent-a' });
+    await settle();
+    harness.tabsRemoved.emit(created.result.tabId, {});
+
+    assert.equal((await navigated).success, true);
+  });
+
+  it('captures a tab whose throttled content script never reports that it painted', { timeout: 5000 }, async () => {
+    const harness = dedicated();
+    await harness.command('createWindow', { url: 'https://example.test/first', agentId: 'agent-a' });
+    const send = harness.browser.tabs.sendMessage;
+    harness.browser.tabs.sendMessage = (tabId, message) =>
+      (message.action === 'checkPageReadiness' ? new Promise(() => {}) : send(tabId, message));
+
+    const screenshot = await harness.command('screenshot', { agentId: 'agent-a', format: 'png' });
+
+    assert.equal(screenshot.success, true, screenshot.error);
+  });
+
+  it('lets the next createWindow through when Firefox never settles one', async () => {
+    const timers = createFakeTimers();
+    const harness = dedicated({ timers });
+    const create = harness.browser.windows.create;
+    harness.browser.windows.create = () => {
+      harness.browser.windows.create = create;
+      return new Promise(() => {});
+    };
+
+    harness.command('createWindow', { url: 'https://example.test/stuck', agentId: 'agent-a' });
+    const next = harness.command('createWindow', { url: 'https://example.test/next', agentId: 'agent-b' });
+    await settle();
+    await timers.run();
+
+    assert.equal((await next).success, true);
   });
 });
 
