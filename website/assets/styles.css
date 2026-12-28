@@ -69,6 +69,11 @@
   --grid-color: rgba(209, 77, 50, 0.08);
 }
 
+/* Default link color. :where() keeps every other link rule stronger. */
+:where(a) {
+  color: var(--yellow);
+}
+
 body {
   font-family: 'Space Mono', monospace;
   background: var(--bg-dark);
